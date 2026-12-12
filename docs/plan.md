@@ -156,7 +156,11 @@ overridable as `paths.token_cache`. The `.gitignore` already covers `*.bin` and 
 - **`settings.local.toml`** (gitignored) holds everything personal; **`settings.example.toml`**
   (committed) has placeholders. Read with stdlib `tomllib`.
 - **Where it's found:** `M365_MCP_SETTINGS` env var if set, else `settings.local.toml` in the
-  current directory. The desktop entry sets the env var explicitly.
+  current directory. The fallback is only for terminal use (`m365-mcp login` and `whoami` run
+  from the project folder). The desktop app's working directory is not the project folder, so
+  **the desktop entry must set `M365_MCP_SETTINGS` to the file's absolute path**. At startup
+  `serve` logs which file it loaded and how it was found (env var or current directory). If the
+  file is missing, it exits with an error naming the path it tried and `M365_MCP_SETTINGS`.
 - **Shape** (example values, as in `settings.example.toml`):
 
 ```toml
@@ -307,7 +311,9 @@ m365-mcp/
 
 - **Module loading:** `server.py` imports `m365_mcp.modules.<name>` for each enabled name with
   `importlib`, so adding `tasks` means adding a folder and enabling it, with no edits elsewhere.
-- Dev tooling: `ruff` (lint + format) and `pytest` as dev dependencies. Build backend `uv_build`.
+- Dev tooling: `ruff` (lint + format), `pytest`, and `deptry` (undeclared or unused
+  dependencies) as dev dependencies. Build backend `uv_build`. Each runtime dependency is added
+  in the step that first imports it, so every commit passes `deptry`.
 
 ---
 
@@ -481,16 +487,19 @@ come back as `ToolError` with Graph's code and message.
    new module brings its own settings without touching shared code). `settings.example.toml`
    (including body format and invitee allowlist), env-var lookup, validation errors that name the
    bad key. Tests.
-3. **Graph client.** `graph.py` with injected token provider, headers, paging, retry, `GraphError`.
-   Tests with respx.
-4. **Auth + CLI.** `auth.py` (encrypted cache, silent → interactive, scope union, refuse reserved
-   scopes), `login` / `logout` / `whoami`. Unit tests with MSAL faked. README: app registration.
+3. **Graph client.** Adds `httpx`. `graph.py` with injected token provider, headers, paging,
+   retry, `GraphError`. Tests with respx.
+4. **Auth + CLI.** Adds `msal`, `msal-extensions`. `auth.py` (encrypted cache, silent →
+   interactive, scope union, refuse reserved scopes), `login` / `logout` / `whoami`. Unit tests with MSAL faked. README: app registration.
    *You:* register the app, fill `settings.local.toml`, run `m365-mcp login` and `whoami`.
 5. **Server + first tool.** `server.py` (module loader, instructions), calendar module skeleton,
    `calendar_list_categories`. README: desktop config entry (the venv's `m365-mcp.exe`, not
-   `uv run`; see Q5). *You:* add the entry, restart Claude, ask it to list categories, and
-   confirm in the server log that it started from `.venv` and found the token cache under
-   `%USERPROFILE%\.m365-mcp\`.
+   `uv run`; see Q5), with `M365_MCP_SETTINGS` set to the absolute path of
+   `settings.local.toml`. `serve` logs the settings path and its source at startup. *You:* add the
+   entry, restart Claude, ask it to list categories, and confirm in the server log that:
+   - it started from `.venv`;
+   - settings came from `M365_MCP_SETTINGS`, not the current directory;
+   - it found the token cache under `%USERPROFILE%\.m365-mcp\`.
 6. **Graph spike (no product code).** A throwaway script against a test event with no attendees,
    to confirm: all-day → timed PATCH; IANA zones accepted or not; map pin from copied location
    and from typed address/coordinates; calendarView paging. Results go in `docs/graph-notes.md`.
@@ -509,7 +518,8 @@ come back as `ToolError` with Graph's code and message.
 13. **Smoke test + README finish.** `scripts/smoke.py`, run it live together, finish the README
     (including the note that the connector isn't bound by the allowlist).
 
-Each step lands with its tests passing and `ruff` clean; I stop after each for your review.
+Each step lands with `pytest`, `ruff check`, `ruff format --check` and `deptry .` all passing;
+I stop after each for your review.
 
 ## 5. Deferred (not phase 1)
 
