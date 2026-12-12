@@ -1,0 +1,49 @@
+# m365-mcp settings.
+#
+# Copy this file to settings.local.toml (git ignores it) and fill in your own
+# values. The server reads $M365_MCP_SETTINGS if it's set, otherwise
+# settings.local.toml in the current directory.
+
+[auth]
+# From your Entra app registration's Overview page.
+tenant_id = "00000000-0000-0000-0000-000000000000"
+client_id = "00000000-0000-0000-0000-000000000000"
+
+[modules]
+# Microsoft 365 areas to turn on. Each adds its tools and Graph permissions.
+enabled = ["calendar"]
+
+[paths]
+# Encrypted (DPAPI) token cache. Default: %USERPROFILE%\.m365-mcp\token_cache.bin
+# Keep it outside %APPDATA% and %LOCALAPPDATA%: the Claude desktop app can
+# redirect those folders for the processes it starts.
+# token_cache = "~/.m365-mcp/token_cache.bin"
+
+[calendar]
+# Used when a tool call doesn't name a time zone. IANA name.
+time_zone = "America/Los_Angeles"
+# Applied when Claude creates an event without choosing categories.
+default_categories = ["My Schedule"]
+# Applied when Claude creates an event without choosing a reminder.
+default_reminder_minutes = 5
+# Free-text guidance for Claude, added to the instructions the server sends it.
+conventions = """
+Fold travel time into the event: a 9-11 class becomes an 8:30-11:30 event.
+When a location has no map pin, write it as: Name (street, City, ST  ZIP).
+"""
+
+[calendar.body]
+# Claude passes the body as a list of lines. The server HTML-escapes each line,
+# drops blank ones, joins them with line_separator and puts the result where
+# {lines} appears in the template.
+template = '<div style="font-size:11pt">{lines}</div>'
+line_separator = "<br>"
+
+# The only people calendar_update_attendees can invite or remove.
+[[calendar.invitees]]
+name = "Alex Example"
+email = "alex@example.com"
+
+[[calendar.invitees]]
+name = "Sam Example"
+email = "sam@example.com"

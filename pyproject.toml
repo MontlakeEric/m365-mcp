@@ -11,6 +11,7 @@ dependencies = [
     "mcp==2.3.0",
     "msal>=1.40.0",
     "msal-extensions>=1.3.1",
+    "tzdata>=2026.6",
 ]
 
 [project.scripts]
@@ -29,7 +30,9 @@ dev = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra"
+# importlib mode lets test files in different folders share a name
+# (tests/test_settings.py and tests/calendar/test_settings.py).
+addopts = "-ra --import-mode=importlib"
 
 [tool.ruff]
 line-length = 100

@@ -195,15 +195,34 @@ name = "Sam Example"
 email = "sam@example.com"
 ```
 
-- **Desktop entry** (README):
+- **Desktop entry** (README): launch the venv's script directly, not `uv run`.
 
 ```json
 "m365": {
-  "command": "C:\\Users\\you\\.local\\bin\\uv.exe",
-  "args": ["--directory", "C:\\code\\m365-mcp", "run", "m365-mcp", "serve"],
+  "command": "C:\\code\\m365-mcp\\.venv\\Scripts\\m365-mcp.exe",
+  "args": ["serve"],
   "env": { "M365_MCP_SETTINGS": "C:\\code\\m365-mcp\\settings.local.toml" }
 }
 ```
+
+- **`uv run` vs. the venv's `m365-mcp.exe`.** The MCP docs show
+  `uv --directory <project> run <script>`. Here that runs uv as a child of the packaged Claude
+  app, so uv's own folders (its package cache under `%LOCALAPPDATA%\uv\cache` and managed Pythons
+  under `%APPDATA%\uv\python`) can be redirected into the app's private copy. In step 1 a
+  uv-managed Python download already broke this way.
+
+  | | `uv run` | `.venv\Scripts\m365-mcp.exe` |
+  |---|---|---|
+  | AppData redirection | uv reads and writes its cache (and possibly a Python download) inside the app's private copy, separate from the cache your terminal uses | Never touches uv or AppData. Only the venv, which is in the project folder |
+  | Startup | uv checks the lockfile and may re-sync the venv on every launch. A sync from inside Claude can install packages, or fail offline | Starts Python directly |
+  | Stale code | Always in sync with `uv.lock` | Our own code is installed editable, so edits take effect on the next start. Dependency changes need `uv sync` in your terminal first |
+  | Interpreter | Whatever uv resolves | Fixed when the venv was made (`C:\Python314`, outside AppData) |
+  | Config | Needs uv's full path and `--directory` | Needs only the exe path |
+
+  **Choice: the venv exe.** It keeps uv entirely out of the desktop app's process. The cost is
+  running `uv sync` yourself after pulling dependency changes, which the README will say. If you
+  ever want `uv run` instead, use `uv run --no-sync` with `UV_CACHE_DIR` pointing outside AppData.
+  Step 5 checks the chosen entry in the real app.
 
 - **Incremental scopes:** each module declares `SCOPES`; the server requests the union for enabled
   modules. Enabling a new module makes silent acquisition fail for the new scope, which triggers
@@ -268,6 +287,7 @@ m365-mcp/
       __init__.py           # module protocol: NAME, SCOPES, register(server, ctx)
       calendar/
         __init__.py         # NAME="calendar", SCOPES=[...], register()
+        settings.py         # CalendarSettings: validates the [calendar] section
         models.py           # Pydantic inputs/outputs
         convert.py          # model <-> Graph JSON, time zones, recurrence, all-day, body
         service.py          # Graph calls + rules (read-before-write, guards, attendee merge)
@@ -279,6 +299,7 @@ m365-mcp/
     test_auth.py
     test_graph.py
     calendar/
+      test_settings.py
       test_convert.py
       test_service.py
       test_tools.py
@@ -455,16 +476,21 @@ come back as `ToolError` with Graph's code and message.
 1. **Scaffold.** `uv init --package`, Python 3.12, src layout, `mcp==2.3.0`, `httpx`, `msal`,
    `msal-extensions`; `pytest`/`respx`/`ruff` dev deps; `__main__.py` with a `serve` stub
    (MCPServer with no tools); README skeleton. Check: `uv run m365-mcp --help`, `uv run pytest`.
-2. **Settings.** `settings.py`, `settings.example.toml` (including body format and invitee
-   allowlist), env-var lookup, validation errors that name the bad key. Tests.
+2. **Settings.** `settings.py` (shared sections: `auth`, `modules`, `paths`) and
+   `modules/calendar/settings.py` (the `[calendar]` section, validated by the module itself, so a
+   new module brings its own settings without touching shared code). `settings.example.toml`
+   (including body format and invitee allowlist), env-var lookup, validation errors that name the
+   bad key. Tests.
 3. **Graph client.** `graph.py` with injected token provider, headers, paging, retry, `GraphError`.
    Tests with respx.
 4. **Auth + CLI.** `auth.py` (encrypted cache, silent → interactive, scope union, refuse reserved
    scopes), `login` / `logout` / `whoami`. Unit tests with MSAL faked. README: app registration.
    *You:* register the app, fill `settings.local.toml`, run `m365-mcp login` and `whoami`.
 5. **Server + first tool.** `server.py` (module loader, instructions), calendar module skeleton,
-   `calendar_list_categories`. README: desktop config entry. *You:* add the entry, restart Claude,
-   ask it to list categories.
+   `calendar_list_categories`. README: desktop config entry (the venv's `m365-mcp.exe`, not
+   `uv run`; see Q5). *You:* add the entry, restart Claude, ask it to list categories, and
+   confirm in the server log that it started from `.venv` and found the token cache under
+   `%USERPROFILE%\.m365-mcp\`.
 6. **Graph spike (no product code).** A throwaway script against a test event with no attendees,
    to confirm: all-day → timed PATCH; IANA zones accepted or not; map pin from copied location
    and from typed address/coordinates; calendarView paging. Results go in `docs/graph-notes.md`.
