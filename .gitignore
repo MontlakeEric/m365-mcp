@@ -16,6 +16,7 @@ htmlcov/
 # Local config and secrets
 .env
 *.local.json
+*.local.toml
 
 # MSAL token cache
 *.bin

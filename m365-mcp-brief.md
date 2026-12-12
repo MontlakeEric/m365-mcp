@@ -107,7 +107,16 @@ small template (title pattern, buffers, category, reminder).
 
 Propose a plan and file layout covering these, then wait for my review.
 
-## My event conventions (useful defaults, all overridable)
+## Personal settings stay out of the code
+Keep the code generic, so the repo could be made public later. Anything
+specific to me goes in a local settings file that git ignores (e.g.
+`settings.local.toml`), with a committed `settings.example.toml` holding
+placeholder values. That covers: tenant/client IDs, enabled modules, default
+time zone, default category, default reminder minutes, and title/body
+conventions. Code, tests, and fixtures should use made-up names and data,
+never my real calendar contents.
+
+## My event conventions (become my local settings; all overridable per call)
 - Time zone: Pacific (America/Los_Angeles)
 - Travel buffers are folded into the event: e.g. 9–11 play → 8:30–11:30 event,
   with the real times in brackets in the title: `Pickleball: Intermediate Open Play [9 - 11]`
