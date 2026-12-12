@@ -107,7 +107,9 @@ Things that were missing:
 The SDK's main win, typed models for every Graph resource, matters little when we touch three
 resources. `graph.py` will do: base URL, bearer header from a token-provider callable, the
 `ImmutableId` and `outlook.timezone` `Prefer` headers, `@odata.nextLink` paging with a page cap,
-retry on 429/503/504 honoring `Retry-After` (max 3 tries), and a `GraphError` that carries Graph's
+retry on 429/503/504 honoring `Retry-After` (max 3 tries; a wait over 30 s fails fast instead),
+network errors retried for GET/PATCH/DELETE but for POST only when the caller marks it idempotent
+(event creation, thanks to `transactionId`), and a `GraphError` that carries Graph's
 `error.code` and `error.message`. It uses sync `httpx.Client`; MSAL is sync, and the SDK runs sync
 tools on a worker thread.
 

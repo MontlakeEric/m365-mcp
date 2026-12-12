@@ -5,6 +5,7 @@ description = "Local MCP server for Microsoft 365 (calendar first), built on Mic
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "httpx>=0.29.0",
     # Pinned exactly: the MCP SDK has made breaking changes between releases
     # (FastMCP became MCPServer in 2.0). Upgrade deliberately, pin and lock together.
     "mcp==2.3.0",
