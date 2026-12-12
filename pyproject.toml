@@ -1,0 +1,39 @@
+[project]
+name = "m365-mcp"
+version = "0.1.0"
+description = "Local MCP server for Microsoft 365 (calendar first), built on Microsoft Graph"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "httpx>=0.29.0",
+    # Pinned exactly: the MCP SDK has made breaking changes between releases
+    # (FastMCP became MCPServer in 2.0). Upgrade deliberately, pin and lock together.
+    "mcp==2.3.0",
+    "msal>=1.40.0",
+    "msal-extensions>=1.3.1",
+]
+
+[project.scripts]
+m365-mcp = "m365_mcp.__main__:main"
+
+[build-system]
+requires = ["uv_build>=0.13.15,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "respx>=0.23.1",
+    "ruff>=0.17.7",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM"]

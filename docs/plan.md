@@ -1,0 +1,494 @@
+# m365-mcp: phase 1 plan
+
+Status: revision 2, with your decisions applied. Waiting for your go-ahead before the first commit.
+Sources were checked on 2026-12-12 against learn.microsoft.com (Graph v1.0), the MSAL Python
+docs and PyPI, and the MCP Python SDK docs and spec. Anything the docs do not settle is marked
+**UNVERIFIED** and gets checked live before tools rely on it (step 6, or the manual check in
+step 12 for invitations).
+
+## Decisions (revision 2)
+
+| # | Decision |
+|---|---|
+| D1 | No `delete_event` tool. The connector's `outlook_delete_event` works on the same immutable event ids. |
+| D2 | Token cache at `%USERPROFILE%\.m365-mcp\token_cache.bin`, DPAPI-encrypted, with no plaintext fallback. |
+| D3 | One package per module (`modules/calendar/`). `tasks/` and `mail/` follow the same pattern later. |
+| D4 | Bodies: tools take `body_lines: list[str]`. The server renders them in the format from your local settings (one fact per line, 11pt, no blank lines). Claude decides the content. Titles are entirely Claude's, with no templating. |
+| D5 | The MCP SDK version is pinned exactly in `pyproject.toml`. |
+| D6 | Duplicate protection has two layers: Graph's `transactionId` on create (covers retries of one call; the docs show no better mechanism), plus a pre-create check for an existing event with the same subject and start, which returns a warning and the existing id instead of creating, unless `allow_duplicate` is set. |
+| D7 | Recurrence in phase 1 means creating a series. Editing one occurrence vs. the whole series is deferred. |
+| D8 | Invitations get their own tool, `calendar_update_attendees`. It adds and removes specific people, only from an allowlist in your local settings, and its description tells Claude to confirm recipients first and to always use it for invitations, never the connector's attendee fields. |
+
+---
+
+## 0. What was wrong or missing in the brief
+
+Things that needed a change:
+
+1. **FastMCP is gone in the current MCP SDK.** `mcp` 2.x (latest 2.3.0, Oct 2026) renamed
+   `FastMCP` to `MCPServer` (`from mcp.server import MCPServer`), and the old import path was
+   removed, not deprecated. Errors for the model use `ToolError`
+   (`mcp.server.mcpserver.exceptions`). The decorator style is the same. Pinned as `mcp==2.3.0`
+   (D5); upgrades are a deliberate commit that bumps the pin and `uv.lock` together.
+2. **Don't pass `offline_access` to MSAL.** MSAL Python adds `offline_access` itself and treats it
+   as reserved. It belongs only in the app registration's API permissions. Phase 1 code requests
+   `Calendars.ReadWrite`, `MailboxSettings.Read`, `User.Read`.
+3. **The token cache and config stay out of `%LOCALAPPDATA%` / `%APPDATA%`.** The Claude desktop
+   app on Windows is a packaged (MSIX) app, so files its child process writes there can be
+   redirected into the app's private copy, and a `login` from your terminal would write a cache the
+   server never sees. Hence D2. The README will tell you to open the desktop config through
+   Claude's *Settings → Developer → Edit Config* rather than a hard-coded path.
+4. **"Set a location from an address" can't produce a pin by itself.** Graph does not geocode.
+   It stores whatever `address` and `coordinates` you send. `location.uniqueId` and `uniqueIdType`
+   are documented as "for internal use only", and `locationType` is read-only (REST-created
+   events get `default`). So:
+   - `copy_location` copies the whole location object, including `uniqueId`/`uniqueIdType`. Whether
+     Outlook then shows the pin is **UNVERIFIED** (spike).
+   - Whether a typed address + coordinates shows a map pin is **UNVERIFIED** (spike). If it
+     doesn't, the phase 1 answer for pins is "copy from an event you resolved in Outlook once", and
+     geocoding (Azure Maps, needs a key) becomes a later, optional feature.
+5. **The all-day → timed PATCH rule isn't in the docs.** The event resource only says that when
+   `isAllDay` is true, start and end must be midnight in the same time zone. Nothing documents
+   what a PATCH with `isAllDay: false` plus new times does. Your real-world finding is the best
+   evidence; the spike confirms it, and `update_event` always sends all three together.
+6. **Event ids must match the connector's.** The connector returns immutable ids. Every request
+   this server makes sends `Prefer: IdType="ImmutableId"`, so ids flow both ways between the two
+   servers (search with one, update or delete with the other).
+
+Things that were missing:
+
+7. **Recurring events: occurrences vs series.** `calendarView` expands series into occurrences.
+   Outputs carry `type` and `series_master_id`, so Claude can tell what an id is. Per D7,
+   `calendar_update_event` and `calendar_update_attendees` accept single events and series masters,
+   and refuse occurrence/exception ids with an error that gives the series master id. The docs say
+   `range.startDate` must equal the event's start date; the server fills it in.
+8. **Time zone names.** Graph's examples use Windows names ("Pacific Standard Time"), and its docs
+   say to set only time zones the mailbox supports. Whether Graph accepts IANA names such as
+   `America/Los_Angeles` in `dateTimeTimeZone` is **UNVERIFIED**. The tools accept IANA names,
+   and the server maps them to Windows names. The mapping comes from
+   `GET /me/outlook/supportedTimeZones` (IANA and Windows standards), cached per run and covered by
+   `MailboxSettings.Read`.
+9. **All-day end dates are exclusive.** Graph wants an all-day event on 14 March to end at
+   midnight on 15 March. The tools take all-day dates as `YYYY-MM-DD` with an **inclusive** end
+   date, and the server converts.
+10. **Text search.** Graph doesn't document `$search` or `contains()` filters for calendar views.
+    `search_events` fetches the date range and filters text on the server side (subject + location
+    name). Ranges are capped (default 90 days, max 2 years).
+11. **Categories that don't exist.** Graph accepts any string in `categories`, and a name that isn't
+    in the master list shows up uncolored. The tools check names against the master list
+    (case-insensitive), correct the case, and return a warning for unknown names rather than
+    failing.
+12. **Your conventions need a path to Claude.** Defaults (time zone, category, reminder) are applied
+    server-side. Free-text guidance (buffer rules, location text style) goes into the server's MCP
+    `instructions`, built from `settings.local.toml`, so it reaches Claude without being in the
+    code. Body format is server-rendered (D4). Titles are Claude's.
+13. **Non-default calendars.** Phase 1 uses your default calendar only. A `calendar_id` parameter
+    can come later.
+14. **The allowlist only governs this server.** The connector's `outlook_create_event` and
+    `outlook_update_event` can still set attendees to anyone. That's outside this project's control.
+    The `calendar_update_attendees` description tells Claude to always use it for invitations and
+    never the connector's attendee fields, and the README says the connector isn't bound by the
+    allowlist.
+
+---
+
+## 1. Questions to settle
+
+### Q1. Graph SDK vs thin client: **thin `httpx` client**
+
+| | `msgraph-sdk` | thin client in `graph.py` |
+|---|---|---|
+| Size | Generated Kiota SDK, many dependencies, slow import | ~150 lines on `httpx` |
+| Auth | Built around `azure-identity` credentials; MSAL + DPAPI cache needs an adapter | Calls our `auth.py` directly |
+| Style | Async-only, fluent builders | Plain dicts; JSON in docs maps 1:1 to code |
+| Startup | Import cost hits every stdio launch | Negligible |
+| Review | Hard to read for a capstone | You can read every line |
+
+The SDK's main win, typed models for every Graph resource, matters little when we touch three
+resources. `graph.py` will do: base URL, bearer header from a token-provider callable, the
+`ImmutableId` and `outlook.timezone` `Prefer` headers, `@odata.nextLink` paging with a page cap,
+retry on 429/503/504 honoring `Retry-After` (max 3 tries), and a `GraphError` that carries Graph's
+`error.code` and `error.message`. It uses sync `httpx.Client`; MSAL is sync, and the SDK runs sync
+tools on a worker thread.
+
+### Q2. Graph details (checked)
+
+| Item | Finding |
+|---|---|
+| Permissions | `Calendars.ReadWrite` is the least-privileged delegated permission for create and update. List/calendarView need only `Calendars.ReadBasic`, covered by ReadWrite. `MailboxSettings.Read` for master categories and supported time zones. `User.Read` for `whoami`. `offline_access`: registration only. |
+| Invitations | Covered by `Calendars.ReadWrite`; **no `Mail.Send` needed.** The create and update pages list only `Calendars.ReadWrite`, and the create page says that when an event has attendees "the server sends invitations to all attendees" and that this "can't be configured". Exchange sends them from the organizer's mailbox. No other permission or setup is needed. |
+| Attendee PATCH | The docs don't state outright that a PATCH replaces the attendee collection, but that's standard for collections in a PATCH, and it's what the connector documents. The tool reads the current list and sends the full merged list, which is correct either way. The docs do say: "An event update that includes only the attendees property in the request body sends a meeting update to only the attendees that have changed." So the attendee PATCH body contains **only** `attendees`. |
+| Concurrency | `changeKey` changes on every edit, but `If-Match` on event PATCH is not documented. The read-then-write window is a few hundred milliseconds; the tool re-reads after writing and reports the final list, so a clash would be visible. |
+| Duplicate protection | `transactionId`: "A custom identifier specified by a client app for the server to avoid redundant POST operations in case of client retries to create the same event." No `Idempotency-Key` or similar header is documented. `create_event` generates one UUID per tool call, and `graph.py` reuses it on retries. That doesn't cover Claude calling the tool twice, so `create_event` also checks first for an existing event with the same subject and start (§3.4) and returns it with a warning instead of creating, unless `allow_duplicate` is true. |
+| Master categories | `GET /me/outlook/masterCategories` returns `id`, `displayName`, `color` (`none`, `preset0`–`preset24`; preset0 = Red, preset7 = Blue, and so on). |
+| calendarView vs events | `GET /me/calendarView?startDateTime=…&endDateTime=…` returns occurrences, exceptions and single events: **use this for date ranges**. `/me/events` returns single events and series masters, unexpanded. Range values without an offset are read as UTC regardless of `Prefer: outlook.timezone`, so the server always sends an explicit offset. Paging is not described on the page; the client follows `@odata.nextLink` generically. |
+| Structured location | `location` (and `locations`) have `displayName`, `locationType` (read-only), `locationUri`, `uniqueId`/`uniqueIdType` (internal), `address` (`street`, `city`, `state`, `postalCode`, `countryOrRegion`), `coordinates` (`latitude`, `longitude`, `altitude`, `accuracy`, `altitudeAccuracy`), `locationEmailAddress`. PATCHing `location` replaces `locations`. |
+| Recurrence | `pattern.type`: `daily`, `weekly`, `absoluteMonthly`, `relativeMonthly`, `absoluteYearly`, `relativeYearly`; `index`: `first`…`fourth`, `last`. "Third Sunday monthly" is `{"type":"relativeMonthly","interval":1,"daysOfWeek":["sunday"],"index":"third"}`. `range.type`: `endDate`, `noEnd`, `numbered`; `startDate` must match the event's start date. `firstDayOfWeek` is "required" for weekly on one page and optional on another, so the server always sends it. |
+| All-day PATCH | Not documented (§0.5). Spike. |
+
+### Q3. Sign-in flow
+
+1. **`m365-mcp login` (first run, from your terminal).** Runs `acquire_token_interactive`: MSAL
+   starts a loopback listener on `http://localhost`, opens your default browser, and writes the
+   token cache. Also `m365-mcp whoami` and `m365-mcp logout`.
+2. **At runtime the server only calls `acquire_token_silent`** (refresh token in the cache).
+3. **If silent fails**, the server tries `acquire_token_interactive` itself with a 120 s timeout
+   (no console needed). If that fails or times out, the tool returns a `ToolError` telling Claude
+   to ask you to run `m365-mcp login`.
+
+Not chosen for now: the WAM broker (needs a parent window handle; behaviour from a windowless
+child process is undocumented) and MCP URL elicitation (only on older protocol connections, and
+Claude desktop support is unknown).
+
+App registration (README): public client, platform "Mobile and desktop applications", redirect URI
+`http://localhost`, delegated permissions as above.
+
+### Q4. Token cache
+
+`msal-extensions` 1.3.1 (still maintained): `build_encrypted_persistence(path)` uses DPAPI on
+Windows, wrapped in `PersistedTokenCache` (file lock, so `login` and a running server can't corrupt
+each other). DPAPI encryption doesn't depend on the folder, so it applies the same under
+`%USERPROFILE%`. No plaintext fallback: if encryption is unavailable the server errors (D2). Path
+overridable as `paths.token_cache`. The `.gitignore` already covers `*.bin` and `token_cache*`.
+
+### Q5. Config
+
+- **`settings.local.toml`** (gitignored) holds everything personal; **`settings.example.toml`**
+  (committed) has placeholders. Read with stdlib `tomllib`.
+- **Where it's found:** `M365_MCP_SETTINGS` env var if set, else `settings.local.toml` in the
+  current directory. The desktop entry sets the env var explicitly.
+- **Shape** (example values, as in `settings.example.toml`):
+
+```toml
+[auth]
+tenant_id = "00000000-0000-0000-0000-000000000000"
+client_id = "00000000-0000-0000-0000-000000000000"
+
+[modules]
+enabled = ["calendar"]
+
+[paths]
+# token_cache = "C:/Users/you/.m365-mcp/token_cache.bin"   # default shown
+
+[calendar]
+time_zone = "America/Los_Angeles"
+default_categories = ["My Schedule"]
+default_reminder_minutes = 5
+conventions = """
+Free text added to the server instructions Claude sees: travel-buffer rules,
+location text style, and so on.
+"""
+
+[calendar.body]
+# Each line is HTML-escaped, blank lines are dropped, lines are joined with
+# line_separator and substituted for {lines}.
+template = '<div style="font-size:11pt">{lines}</div>'
+line_separator = "<br>"
+
+# Only these people can be invited by calendar_update_attendees.
+[[calendar.invitees]]
+name = "Alex Example"
+email = "alex@example.com"
+
+[[calendar.invitees]]
+name = "Sam Example"
+email = "sam@example.com"
+```
+
+- **Desktop entry** (README):
+
+```json
+"m365": {
+  "command": "C:\\Users\\you\\.local\\bin\\uv.exe",
+  "args": ["--directory", "C:\\code\\m365-mcp", "run", "m365-mcp", "serve"],
+  "env": { "M365_MCP_SETTINGS": "C:\\code\\m365-mcp\\settings.local.toml" }
+}
+```
+
+- **Incremental scopes:** each module declares `SCOPES`; the server requests the union for enabled
+  modules. Enabling a new module makes silent acquisition fail for the new scope, which triggers
+  the interactive consent path in Q3. Invitations add no scope.
+
+### Q6. Models: **Pydantic** (already a dependency of `mcp`)
+
+- **Tool inputs** are typed parameters with `Annotated[..., Field(description=...)]`; nested inputs
+  (`LocationInput`, `RecurrenceInput`) are small Pydantic models.
+- **Tool outputs** are Pydantic models (`EventSummary`, `EventDetail`, `Category`,
+  `AttendeeChange`), flattened and snake_case, e.g. `reminder_minutes: int | None` (None = off).
+- **Graph side stays dicts.** Pure functions in `convert.py` map models ↔ Graph JSON: all-day
+  dates, IANA → Windows zones, recurrence, location, body rendering, attendee merge.
+
+### Q7. Testing
+
+- **Unit tests:** `pytest` + `respx`. A fake token provider replaces MSAL. Fixtures are made-up
+  JSON ("Example Pottery Class", `alex@example.com`), never your calendar or family.
+- **Coverage focus:** `convert.py`, `graph.py` (paging, 429 + `Retry-After`, error mapping,
+  headers, transactionId reuse on retry), the duplicate check (same subject + start found,
+  different case/whitespace, same subject at another time, all-day vs timed, `allow_duplicate`
+  bypass), update rules (all-day → timed, structured-location
+  guard, occurrence refusal), attendee merge (add, remove, already present, not present,
+  allowlist refusal, case-insensitive matching, PATCH body contains only `attendees`), settings,
+  scope union.
+- **Tool-level tests** call the registered tools through the SDK's in-memory client, so the schema
+  Claude sees is tested too.
+- **Live smoke test:** `scripts/smoke.py`, run by hand, never by pytest. It creates events titled
+  `[m365-mcp smoke] …`, exercises create / update (incl. all-day → timed) / copy_location /
+  recurrence, and deletes only the events it created. It never invites anyone; invitations are
+  checked by hand in step 12 with an address you control.
+
+### Q8. Tool descriptions
+
+Say *when* to use the tool and when to use the connector instead; state defaults; give one
+concrete example for anything easy to get wrong. Anything that emails people says so and tells
+Claude to confirm first. Drafts are in §3.
+
+---
+
+## 2. Files and folders
+
+```
+m365-mcp/
+  pyproject.toml            # uv project, src layout, mcp==2.3.0, entry point m365-mcp
+  uv.lock
+  README.md                 # app registration, login, desktop config entry, settings
+  settings.example.toml
+  docs/
+    plan.md                 # this file
+    graph-notes.md          # Graph behaviour confirmed live (step 6, step 12)
+  scripts/
+    smoke.py                # manual live test
+  src/m365_mcp/
+    __init__.py
+    __main__.py             # CLI: serve (default) | login | logout | whoami
+    settings.py             # load/validate TOML into Pydantic settings
+    auth.py                 # MSAL app, encrypted cache, silent → interactive, scope union
+    graph.py                # GraphClient, GraphError, paging, retry
+    server.py               # build MCPServer, load enabled modules, build instructions
+    modules/
+      __init__.py           # module protocol: NAME, SCOPES, register(server, ctx)
+      calendar/
+        __init__.py         # NAME="calendar", SCOPES=[...], register()
+        models.py           # Pydantic inputs/outputs
+        convert.py          # model <-> Graph JSON, time zones, recurrence, all-day, body
+        service.py          # Graph calls + rules (read-before-write, guards, attendee merge)
+        tools.py            # tool functions + descriptions (thin layer over service)
+  tests/
+    conftest.py             # fake token provider, respx router, settings fixture
+    fixtures/               # made-up Graph JSON
+    test_settings.py
+    test_auth.py
+    test_graph.py
+    calendar/
+      test_convert.py
+      test_service.py
+      test_tools.py
+```
+
+- **Module loading:** `server.py` imports `m365_mcp.modules.<name>` for each enabled name with
+  `importlib`, so adding `tasks` means adding a folder and enabling it, with no edits elsewhere.
+- Dev tooling: `ruff` (lint + format) and `pytest` as dev dependencies. Build backend `uv_build`.
+
+---
+
+## 3. Phase 1 tools
+
+Names carry a module prefix (`calendar_…`). Every tool returns structured output. Graph errors
+come back as `ToolError` with Graph's code and message.
+
+### Shared types
+
+- **EventTime (input):** `date_time: str` local wall time, no offset, e.g. `"2026-03-14T09:00"`;
+  `time_zone: str | None` IANA name, defaults to the settings time zone.
+- **LocationInput:** `display_name: str`; `address: {street, city, state, postal_code,
+  country_or_region}` (all optional); `coordinates: {latitude, longitude}` (optional).
+- **RecurrenceInput** (create only):
+  `pattern: "daily" | "weekly" | "absolute_monthly" | "relative_monthly" | "absolute_yearly" | "relative_yearly"`;
+  `interval: int = 1`; `days_of_week: list[weekday] | None`;
+  `week_of_month: "first" | "second" | "third" | "fourth" | "last" | None` (relative patterns);
+  `day_of_month: int | None` (absolute patterns); `month: int | None` (yearly);
+  `ends: {on_date: "YYYY-MM-DD"} | {after_occurrences: int} | "never"`.
+  The server derives `range.startDate` and `firstDayOfWeek`.
+- **Location (output):** `display_name`, `address` (or null), `coordinates` (or null),
+  `is_structured: bool`.
+- **Attendee (output):** `name`, `email`, `type` (`required` / `optional`), `response`
+  (`none` / `accepted` / `declined` / `tentativelyAccepted` / …).
+- **EventSummary (output):** `id`, `subject`, `start` / `end` (`{date_time, time_zone}`),
+  `is_all_day`, `location`, `categories`, `reminder_minutes` (null = off), `show_as`, `type`
+  (`single` / `occurrence` / `exception` / `series_master`), `series_master_id`,
+  `attendee_count`, `web_link`.
+- **EventDetail (output):** EventSummary plus `body_html`, `recurrence` (RecurrenceInput shape, or
+  null), `is_organizer`, `attendees: list[Attendee]`, `warnings: list[str]`.
+
+### 3.1 `calendar_list_categories`
+
+- **Input:** none.
+- **Output:** `list[{name, color}]`, color as a friendly name ("Red", "Blue", …).
+- **Description:** "List the Outlook categories defined for this mailbox (name and color). Use
+  this to find the exact category names before setting categories on an event."
+- Annotations: read-only.
+
+### 3.2 `calendar_search_events`
+
+- **Input:** `start_date: "YYYY-MM-DD"`, `end_date: "YYYY-MM-DD"` (inclusive, max 2 years);
+  `text: str | None` (case-insensitive match on subject and location name);
+  `has_structured_location: bool | None`; `limit: int = 50` (max 200).
+- **Output:** `{events: list[EventSummary], truncated: bool}`.
+- **Description:** "Find events on your own calendar in a date range, with optional text that
+  matches the subject or location name. Returns categories, reminder and structured location
+  (address/coordinates), which `outlook_calendar_search` doesn't show. Recurring series appear as
+  individual occurrences; `series_master_id` is the id to use for changes. To find a resolved
+  location to reuse, search past events by place name with `has_structured_location: true`."
+- Annotations: read-only.
+
+### 3.3 `calendar_get_event`
+
+- **Input:** `event_id: str` (ids from this server or the M365 connector both work).
+- **Output:** EventDetail.
+- **Description:** "Get one event's full details: body, structured location, recurrence pattern,
+  categories, reminder and attendees with their responses. Use before updating an event when you
+  need its current values."
+- Annotations: read-only.
+
+### 3.4 `calendar_create_event`
+
+- **Input:** `subject`; `start: EventTime`, `end: EventTime` (separate zones allowed); or for
+  all-day: `is_all_day: true` with `start_date` / `end_date` (`YYYY-MM-DD`, end inclusive);
+  `location: LocationInput | None`; `categories: list[str] | None` (default from settings);
+  `reminder_minutes: int | None` (default from settings; `0` = at start); `reminder_off: bool`;
+  `show_as: "free" | "tentative" | "busy" | "oof" | "workingElsewhere"` (default busy);
+  `body_lines: list[str] | None`; `recurrence: RecurrenceInput | None`;
+  `allow_duplicate: bool = false`. No attendees.
+- **Behaviour:**
+  1. **Duplicate check** (skipped if `allow_duplicate`): query `calendarView` for a one-minute
+     window at the new event's start (for all-day events, that date) and look for an event
+     whose subject matches (trimmed, case-insensitive) and whose start is the same instant (for
+     all-day events, the same date and also all-day). For a recurring event, the check uses the
+     first occurrence's start. If one is found, nothing is created, and the result returns that
+     event with a warning.
+  2. Create with a fresh `transactionId` per call (reused by `graph.py` on retry). Renders
+     `body_lines` with the settings template.
+- **Output:** `{created: bool, event: EventDetail, warnings: list[str]}`. When `created` is
+  false, `event` is the existing event and `warnings` says why, e.g. "An event 'Pottery Class'
+  already starts at 2026-03-14 09:00 America/Los_Angeles (id …). Nothing was created. Pass
+  allow_duplicate: true to create another." Other warnings (unknown category) appear here too.
+- **Description:** "Create an event on your own calendar with categories, a reminder, a
+  structured location (address and/or coordinates) and optional recurrence. It never sends
+  invitations; to invite family members, finish the event first and then use
+  `calendar_update_attendees`. Start and end take local time plus an IANA time zone and may
+  differ (a flight from `America/New_York` to `America/Los_Angeles`). All-day events take dates
+  with an inclusive end date: a single day is `start_date = end_date`. Pass the body as
+  `body_lines`, one fact per line, with no HTML; the server formats it. If categories or reminder
+  are omitted, the user's defaults apply. Recurrence example, third Sunday of every month:
+  `{pattern: "relative_monthly", days_of_week: ["sunday"], week_of_month: "third"}`. If an event
+  with the same subject and start already exists, nothing is created and the existing event is
+  returned with `created: false`; tell the user, and only retry with `allow_duplicate: true` if
+  they confirm they want a second copy."
+- Annotations: not read-only, not destructive, not idempotent.
+
+### 3.5 `calendar_update_event`
+
+- **Input:** `event_id`; any of the create fields except `recurrence` (omitted = unchanged);
+  `categories` replaces the list, and `add_categories` / `remove_categories` edit it;
+  `replace_structured_location: bool = false`. No attendees.
+- **Behaviour:** reads the event first. Refuses occurrence/exception ids (D7), naming the series
+  master id. If the event is all-day and new timed start/end are given, the PATCH sends
+  `isAllDay: false` with the new start and end in the same request (and the reverse for timed →
+  all-day). If the current location is structured and the new location has only a display name,
+  it refuses unless `replace_structured_location` is true. If the event has attendees, the result
+  includes a warning that they were sent an update.
+- **Output:** EventDetail.
+- **Description:** "Change fields on an existing event on your own calendar; anything you leave
+  out stays as it is. Handles turning an all-day placeholder into a timed event: just pass the new
+  start and end. For a recurring event, pass the `series_master_id`; changes apply to the whole
+  series (changing a single occurrence isn't supported yet). If the event already has attendees,
+  every change emails them an update, so make all edits before inviting people. Won't replace an
+  address/coordinates location with plain text unless `replace_structured_location` is true."
+- Annotations: not read-only, not destructive, idempotent.
+
+### 3.6 `calendar_copy_location`
+
+- **Input:** `source_event_id`, `target_event_id`, `replace_structured_location: bool = false`.
+- **Output:** `{target: EventSummary, copied: Location}`.
+- **Description:** "Copy the full location (name, address, coordinates and Outlook's internal
+  place id, which keeps the map pin) from one event to another. Find a source with
+  `calendar_search_events` and `has_structured_location: true`." (The pin wording waits on the
+  spike.)
+- Annotations: not read-only, not destructive, idempotent.
+
+### 3.7 `calendar_update_attendees`
+
+- **Input:** `event_id`; `add: list[str]` and `remove: list[str]`, each entry an email address or
+  a name from the allowlist (case-insensitive); `attendee_type: "required" | "optional" =
+  "required"` for added people. At least one of `add` / `remove` must be non-empty.
+- **Behaviour:**
+  1. Resolve every entry in `add` and `remove` against `[[calendar.invitees]]`. If any entry
+     doesn't match, refuse the whole call with no changes:
+     "Not on the invite allowlist: bob@example.com. Only these people can be invited: Alex
+     Example, Sam Example." Removal uses the same allowlist, so this tool only ever emails family
+     members.
+  2. GET the event. Refuse if `is_organizer` is false (only the organizer can invite), and refuse
+     occurrence/exception ids (D7).
+  3. Merge: keep every current attendee as-is (anyone else on the event, their type and
+     response), append adds that aren't already present, drop removes that are present. Skip
+     no-ops and report them.
+  4. If nothing changes, return without writing. Otherwise PATCH with a body containing **only**
+     `attendees` (the full merged list), so Graph notifies only the changed attendees.
+  5. GET again and return the final list.
+- **Output:** `{event: EventSummary, attendees: list[Attendee], invited: list[str],
+  removed: list[str], unchanged: list[str]}`.
+- **Description:** "Invite family members to an event on your own calendar, or remove them.
+  Always use this tool for invitations. Never set attendees with the Microsoft 365 connector's
+  `outlook_create_event` or `outlook_update_event`, because only this tool checks the user's
+  invite allowlist and leaves other attendees untouched. Each
+  person added gets an invitation email, and each person removed gets a cancellation email, sent
+  from your mailbox. Before calling, show the user the event (subject, date) and the exact
+  people to add or remove, and wait for them to confirm. Only people on the user's invite
+  allowlist can be added or removed; anyone else is refused. Other attendees already on the event
+  are left untouched. Do this as the last step: after people are invited, every change to the
+  event emails them an update."
+- Annotations: not read-only, destructive (sends email), idempotent, open-world.
+
+---
+
+## 4. Steps (one reviewable commit each)
+
+1. **Scaffold.** `uv init --package`, Python 3.12, src layout, `mcp==2.3.0`, `httpx`, `msal`,
+   `msal-extensions`; `pytest`/`respx`/`ruff` dev deps; `__main__.py` with a `serve` stub
+   (MCPServer with no tools); README skeleton. Check: `uv run m365-mcp --help`, `uv run pytest`.
+2. **Settings.** `settings.py`, `settings.example.toml` (including body format and invitee
+   allowlist), env-var lookup, validation errors that name the bad key. Tests.
+3. **Graph client.** `graph.py` with injected token provider, headers, paging, retry, `GraphError`.
+   Tests with respx.
+4. **Auth + CLI.** `auth.py` (encrypted cache, silent → interactive, scope union, refuse reserved
+   scopes), `login` / `logout` / `whoami`. Unit tests with MSAL faked. README: app registration.
+   *You:* register the app, fill `settings.local.toml`, run `m365-mcp login` and `whoami`.
+5. **Server + first tool.** `server.py` (module loader, instructions), calendar module skeleton,
+   `calendar_list_categories`. README: desktop config entry. *You:* add the entry, restart Claude,
+   ask it to list categories.
+6. **Graph spike (no product code).** A throwaway script against a test event with no attendees,
+   to confirm: all-day → timed PATCH; IANA zones accepted or not; map pin from copied location
+   and from typed address/coordinates; calendarView paging. Results go in `docs/graph-notes.md`.
+7. **Calendar models + convert.** `models.py`, `convert.py` (time zones, all-day, recurrence,
+   location, body rendering). Heavy unit tests.
+8. **Search + get.** `calendar_search_events`, `calendar_get_event`.
+9. **Create.** `calendar_create_event` (duplicate check + `allow_duplicate`, defaults,
+   transactionId, category check, body, recurrence).
+10. **Update.** `calendar_update_event` (read-before-write, all-day conversion, location guard,
+    category add/remove, occurrence refusal, attendee warning).
+11. **Copy location.** `calendar_copy_location`.
+12. **Attendees.** `calendar_update_attendees` (allowlist, organizer check, merge, attendees-only
+    PATCH). Unit tests for every merge case. *You:* put an address you control on the allowlist and
+    check by hand that the invite, a second add (no duplicate email to the first person), and a
+    removal behave as expected. Results go in `docs/graph-notes.md`.
+13. **Smoke test + README finish.** `scripts/smoke.py`, run it live together, finish the README
+    (including the note that the connector isn't bound by the allowlist).
+
+Each step lands with its tests passing and `ruff` clean; I stop after each for your review.
+
+## 5. Deferred (not phase 1)
+
+- Editing a single occurrence vs. the whole series; editing an existing series' recurrence.
+- `calendar_id` for non-default calendars.
+- Geocoding an address into coordinates (needs an Azure Maps key).
+- WAM broker sign-in.
+- Recurrence helpers and event templates (from the brief's nice-to-haves).
