@@ -16,7 +16,7 @@ step 12 for invitations).
 | D4 | Bodies: tools take `body_lines: list[str]`. The server renders them in the format from your local settings (one fact per line, 11pt, no blank lines). Claude decides the content. Titles are entirely Claude's, with no templating. |
 | D5 | The MCP SDK version is pinned exactly in `pyproject.toml`. |
 | D6 | Duplicate protection has two layers: Graph's `transactionId` on create (covers retries of one call; the docs show no better mechanism), plus a pre-create check for an existing event with the same subject and start, which returns a warning and the existing id instead of creating, unless `allow_duplicate` is set. |
-| D7 | Recurrence in phase 1 means creating a series. Editing one occurrence vs. the whole series is deferred. |
+| D7 | Recurrence in phase 1 means creating a series; a series' recurrence pattern can't be edited. **Revised 2026-12-12:** `calendar_update_event` accepts occurrence (and exception) ids: a PATCH to one changes only that occurrence, which Graph turns into an exception (move one, change its show-as, location or categories). `series_master_id` changes the whole series. `calendar_update_attendees` stays limited to single events and series masters. Deleting one occurrence stays with the connector (`outlook_delete_event` on the occurrence id). |
 | D8 | Invitations get their own tool, `calendar_update_attendees`. It adds and removes specific people, only from an allowlist in your local settings, and its description tells Claude to confirm recipients first and to always use it for invitations, never the connector's attendee fields. |
 
 ---
@@ -58,10 +58,12 @@ Things that needed a change:
 Things that were missing:
 
 7. **Recurring events: occurrences vs series.** `calendarView` expands series into occurrences.
-   Outputs carry `type` and `series_master_id`, so Claude can tell what an id is. Per D7,
-   `calendar_update_event` and `calendar_update_attendees` accept single events and series masters,
-   and refuse occurrence/exception ids with an error that gives the series master id. The docs say
-   `range.startDate` must equal the event's start date; the server fills it in.
+   Outputs carry `type` and `series_master_id`, so Claude can tell what an id is. Per D7 (revised),
+   `calendar_update_event` takes any id: an occurrence or exception id changes only that one
+   occurrence, a series master id the whole series. `calendar_update_attendees` accepts single
+   events and series masters only, and refuses occurrence/exception ids with an error that gives
+   the series master id. The docs say `range.startDate` must equal the event's start date; the
+   server fills it in.
 8. **Time zone names (confirmed in step 6).** Graph's examples use Windows names ("Pacific
    Standard Time"), but it accepts IANA names such as `America/Los_Angeles` in `dateTimeTimeZone`
    and in `Prefer: outlook.timezone`, and Outlook shows such events at the right time. So the
@@ -251,7 +253,7 @@ email = "sam@example.com"
   headers, transactionId reuse on retry), the duplicate check (same subject + start found,
   different case/whitespace, same subject at another time, all-day vs timed, `allow_duplicate`
   bypass), update rules (all-day → timed, structured-location
-  guard, occurrence refusal), attendee merge (add, remove, already present, not present,
+  guard, occurrence ids accepted, attendee warning), attendee merge (occurrence refusal, add, remove, already present, not present,
   allowlist refusal, case-insensitive matching, PATCH body contains only `attendees`), settings,
   scope union.
 - **Tool-level tests** call the registered tools through the SDK's in-memory client, so the schema
@@ -423,8 +425,10 @@ come back as `ToolError` with Graph's code and message.
 - **Input:** `event_id`; any of the create fields except `recurrence` (omitted = unchanged);
   `categories` replaces the list, and `add_categories` / `remove_categories` edit it;
   `replace_structured_location: bool = false`. No attendees.
-- **Behaviour:** reads the event first. Refuses occurrence/exception ids (D7), naming the series
-  master id. If the event is all-day and new timed start/end are given, the PATCH sends
+- **Behaviour:** reads the event first. Accepts single events, series masters, and occurrence or
+  exception ids (D7, revised): a PATCH to an occurrence id changes only that occurrence (Graph
+  makes it an exception); the series master id changes every occurrence. The result says which
+  was changed. If the event is all-day and new timed start/end are given, the PATCH sends
   `isAllDay: false` with the new start and end in the same request (and the reverse for timed →
   all-day). If the current location is structured and the new location has only a display name,
   it refuses unless `replace_structured_location` is true. If the event has attendees, the result
@@ -432,8 +436,11 @@ come back as `ToolError` with Graph's code and message.
 - **Output:** EventDetail.
 - **Description:** "Change fields on an existing event on your own calendar; anything you leave
   out stays as it is. Handles turning an all-day placeholder into a timed event: just pass the new
-  start and end. For a recurring event, pass the `series_master_id`; changes apply to the whole
-  series (changing a single occurrence isn't supported yet). If the event already has attendees,
+  start and end. For a recurring event, pass an occurrence's own id to change just that one
+  occurrence (for example to move it, or change its show-as, location or categories), or its
+  `series_master_id` to change the whole series. To delete a single occurrence, use the
+  Microsoft 365 connector's `outlook_delete_event` with the occurrence's id. If the event already
+  has attendees,
   every change emails them an update, so make all edits before inviting people. Won't replace an
   address/coordinates location with plain text unless `replace_structured_location` is true."
 - Annotations: not read-only, not destructive, idempotent.
@@ -548,12 +555,24 @@ come back as `ToolError` with Graph's code and message.
    theirs), so past single events read back with `reminder_minutes: null`. Nothing in this
    server "fixes" reminders on past events.
 10. **Update.** `calendar_update_event` (read-before-write, all-day conversion, location guard,
-    category add/remove, occurrence refusal, attendee warning).
+    category add/remove, occurrence and series edits per D7 (revised), attendee warning).
+    Live check (the connector reports success even for ids that don't exist, so each result is
+    confirmed by reading the calendar back):
+    1. Create a test series with `calendar_create_event` (no attendees, reminders off, free).
+    2. Edit one occurrence by its own id (move it and change its show-as); confirm that one
+       became an exception with the new values and every other occurrence is unchanged.
+    3. Delete a different occurrence with the connector's `outlook_delete_event`; confirm only
+       that occurrence is gone and the series master and other occurrences remain.
+    4. Delete the series and confirm nothing is left.
+    The `calendar_search_events` description already says an occurrence's own id changes just
+    that occurrence; once this step lands that's true of this server too, so check the wording
+    still matches the final behaviour.
 11. **Copy location.** `calendar_copy_location`, copying the raw Graph location object (§3.6).
     Live test source: your "Pickle at the Palms" event on 9 Nov 2026, the one of 19 with a
     structured location.
 12. **Attendees.** `calendar_update_attendees` (allowlist, organizer check, merge, attendees-only
-    PATCH). Unit tests for every merge case. *You:* put an address you control on the allowlist and
+    PATCH; single events and series masters only, occurrence/exception ids refused with the
+    series master id, per D7). Unit tests for every merge case. *You:* put an address you control on the allowlist and
     check by hand that the invite, a second add (no duplicate email to the first person), and a
     removal behave as expected. Results go in `docs/graph-notes.md`.
 13. **Smoke test + README finish.** `scripts/smoke.py`, run it live together, finish the README
@@ -564,7 +583,8 @@ I stop after each for your review.
 
 ## 5. Deferred (not phase 1)
 
-- Editing a single occurrence vs. the whole series; editing an existing series' recurrence.
+- Editing an existing series' recurrence pattern. (Editing a single occurrence moved into
+  phase 1: D7, revised.)
 - `calendar_id` for non-default calendars.
 - Geocoding an address into coordinates (needs an Azure Maps key).
 - WAM broker sign-in.
