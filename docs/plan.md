@@ -518,6 +518,13 @@ come back as `ToolError` with Graph's code and message.
    prints its id. *You* then ask Claude to read that id with the connector's `read_resource`
    / `outlook_calendar_search` and delete it with `outlook_delete_event`, and we confirm that both
    work on the same id. If they don't, D1 is revisited before step 7.
+   *Results (2026-12-12), details in `docs/graph-notes.md`:* all-day ↔ timed works only with
+   `isAllDay`, `start` and `end` in one PATCH; IANA zones are accepted in event times and in
+   `Prefer: outlook.timezone`, so the IANA → Windows mapping in §0.8 can likely go; a copied
+   resolved location is stored unchanged (`localBusiness`/`bing`), a typed one as
+   `default`/`private`; calendarView pages default to 10 and honour `$top`; the connector reads,
+   finds and deletes events by this server's ids, so D1 holds. Map pins: pending a look in
+   Outlook.
 7. **Calendar models + convert.** `models.py`, `convert.py` (time zones, all-day, recurrence,
    location, body rendering). Heavy unit tests.
 8. **Search + get.** `calendar_search_events`, `calendar_get_event`.

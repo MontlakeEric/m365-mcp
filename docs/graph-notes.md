@@ -1,0 +1,88 @@
+# Graph behaviour confirmed live
+
+What Microsoft Graph v1.0 actually did against a real Exchange Online mailbox,
+for the points [plan.md](plan.md) marked **UNVERIFIED**. Run with
+`scripts/spike_graph.py` (step 6, 2026-12-12) on test events titled
+`[m365-mcp spike] …` with no attendees. No real calendar contents are recorded
+here.
+
+## All-day ↔ timed PATCH (plan §0.5)
+
+| PATCH body on an all-day event | Result |
+|---|---|
+| `isAllDay: false` + `start` + `end` together | **OK**. Event becomes 09:00–10:00 Pacific. |
+| `isAllDay: false` only | **400** `ErrorInvalidRequest`: "Missing parameters: Event.Start." Unchanged. |
+| `start` + `end` only (still all-day) | **400** `ErrorInvalidRequest`: "The Event.Start property for an all-day event needs to be set to midnight." Unchanged. |
+| Timed → all-day: `isAllDay: true` + midnight `start`/`end` | **OK**. |
+
+**Rule for `calendar_update_event`:** whenever `isAllDay`, `start` or `end`
+changes, send all three together. A failed PATCH leaves the event unchanged.
+
+## Time zones (plan §0.8)
+
+- **IANA names are accepted in `dateTimeTimeZone`.** Creating with
+  `timeZone: "America/Los_Angeles"` worked. The POST response echoed the IANA
+  name, and `originalStartTimeZone` is stored as `America/Los_Angeles`.
+- **IANA names are accepted in `Prefer: outlook.timezone`.** calendarView with
+  `outlook.timezone="America/Los_Angeles"` returned times labelled with that
+  IANA name; with `"Pacific Standard Time"`, the same times labelled with the
+  Windows name.
+- Without the `Prefer` header, times come back in UTC (all-day events too: as
+  `00:00 UTC`, not converted).
+- `supportedTimeZones(TimeZoneStandard=microsoft.graph.timeZoneStandard'Iana')`
+  lists 553 zones (alias = IANA name); the default (Windows) list has 143.
+
+**Consequence:** the planned IANA → Windows mapping (via `supportedTimeZones`)
+isn't needed for Graph to accept times. `convert.py` can send the IANA name
+from settings or the tool input as-is, and the client can send
+`Prefer: outlook.timezone` with the settings' IANA zone. Pending: confirm
+Outlook shows the IANA-zone test event at 09:00 like the others (see the
+Outlook checks below).
+
+## Locations and map pins (plan §0.4)
+
+- **Copying a location Outlook resolved** (from an event with
+  `locationType: localBusiness`, `uniqueIdType: bing`, address and
+  coordinates) and POSTing the whole object stored it **unchanged**, including
+  `locationType: localBusiness`, `uniqueId` and `uniqueIdType: bing`.
+  `locationType` is documented as read-only, but it is accepted on create.
+- **A typed location** (display name, full address, coordinates) is stored as
+  `locationType: default`, `uniqueIdType: private`, with `uniqueId` set to the
+  display name. Address and coordinates are kept as sent.
+- Across about 230 events with a location in the second half of 2026, the
+  resolved (`bing`) ones were a small minority. Most were plain
+  `default`/`private` display names.
+- **Pending (needs Outlook):** whether each test event shows a map pin.
+
+## calendarView paging
+
+- Default page size is **10**. `$top` is honoured (5 → 5 items per page).
+- `@odata.nextLink` carries `startDateTime`, `endDateTime`, `$select`, `$top`
+  and adds `$skip`. So the client's rule (follow nextLink as-is, don't
+  re-send params) is right.
+- A full year of this calendar is about 700 occurrences. With `$top=50` that's
+  15 pages, so search should use a larger `$top` (100 or more) to stay well
+  under `get_all`'s 20-page cap.
+
+## Event ids shared with the Microsoft 365 connector (D1)
+
+An event created through `GraphClient` (with `Prefer: IdType="ImmutableId"`):
+
+- `read_resource` on `calendar:///events/<id>` returned it, with the same
+  `id`.
+- `outlook_calendar_search` returned all spike events with exactly the ids
+  this server got back.
+- `outlook_delete_event` with that id deleted it: it moved to Deleted Items
+  and was no longer in calendarView.
+
+**D1 holds:** ids are interchangeable, so leaving `delete_event` to the
+connector works.
+
+Two details:
+
+- The connector's delete reports success even for an id that isn't in the
+  calendar, so its success alone doesn't prove a match. Here calendarView
+  confirmed the event was gone.
+- After the delete, `GET /me/events/<id>` returned **400
+  `RequestBroker--ParseUri`**, not 404. Error mapping should treat that code on
+  a known-good id as "not found (deleted)".
