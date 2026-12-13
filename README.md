@@ -87,16 +87,22 @@ directly rather than `uv run` (see "uv run vs. the venv's m365-mcp.exe" in
 [docs/plan.md](docs/plan.md)). Run `uv sync` in your terminal after pulling
 dependency changes.
 
-1. **Open the config file the app actually reads:** in the Claude desktop
-   app, **Settings** → **Developer** → **Edit Config**. It opens (creating it
-   if needed) `claude_desktop_config.json`. The docs give its location as
-   `%APPDATA%\Claude\`, but the Windows app is MSIX-packaged and may keep it
-   under `%LOCALAPPDATA%\Packages\Claude_…\LocalCache\Roaming\Claude\`
-   instead, so go by the file Edit Config opens.
-2. **Add the server** under `mcpServers`, using absolute paths:
+1. **Find the config file.** In the Claude desktop app: **Settings** →
+   **Desktop app** → **Extensions** → **Edit config**. On this machine the
+   packaged app reads
+   `%LOCALAPPDATA%\Claude-Data\claude_pzs8sxrjxfjjc\claude_desktop_config.json`,
+   not the `%APPDATA%\Claude\` path in Anthropic's docs. The folder name
+   includes the package id, so go by the file Edit config shows.
+2. **Quit the app completely** before editing: from the tray icon (or the
+   app's menu), not just by closing the window. The file also holds the app's
+   own preferences, and the app rewrites it while running, which can
+   overwrite your change.
+3. **Add `mcpServers` as a top-level key** next to the existing ones, using
+   absolute paths. Keep everything else in the file as it is:
 
    ```json
    {
+     "...": "the app's existing preferences stay here",
      "mcpServers": {
        "m365": {
          "command": "C:\\code\\m365-mcp\\.venv\\Scripts\\m365-mcp.exe",
@@ -109,12 +115,12 @@ dependency changes.
    }
    ```
 
-   If the file already has other keys or servers, add `"m365": {...}` inside
-   the existing `mcpServers` object instead of replacing the file.
+   If `mcpServers` is already there, add `"m365": {...}` inside it.
    `M365_MCP_SETTINGS` is required: the app doesn't start the server in the
    project folder, so the current-directory fallback won't find the file.
-3. **Fully quit and reopen the app.** Closing the window isn't enough: quit
-   from the tray icon (or the app's menu) so the process exits.
+   Check the JSON is still valid (commas between keys) before saving.
+4. **Start the app again.** Under Settings, the server should show as
+   *Running*.
 
 `serve` logs to stderr, which the app saves with its own MCP logs, and to
 `%USERPROFILE%\.m365-mcp\server.log` (rotated at 1 MB, 3 backups), which is

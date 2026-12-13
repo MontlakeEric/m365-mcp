@@ -36,8 +36,8 @@ Things that needed a change:
 3. **The token cache and config stay out of `%LOCALAPPDATA%` / `%APPDATA%`.** The Claude desktop
    app on Windows is a packaged (MSIX) app, so files its child process writes there can be
    redirected into the app's private copy, and a `login` from your terminal would write a cache the
-   server never sees. Hence D2. The README will tell you to open the desktop config through
-   Claude's *Settings → Developer → Edit Config* rather than a hard-coded path.
+   server never sees. Hence D2. The README tells you to find the desktop config through the app's
+   *Settings → Desktop app → Extensions → Edit config* rather than a documented path (see step 5).
 4. **"Set a location from an address" can't produce a pin by itself.** Graph does not geocode.
    It stores whatever `address` and `coordinates` you send. `location.uniqueId` and `uniqueIdType`
    are documented as "for internal use only", and `locationType` is read-only (REST-created
@@ -502,8 +502,11 @@ come back as `ToolError` with Graph's code and message.
    - it started from `.venv`;
    - settings came from `M365_MCP_SETTINGS`, not the current directory;
    - it found the token cache under `%USERPROFILE%\.m365-mcp\`.
-   *Done in step 5:* the config file is found with the app's Settings → Developer → Edit Config,
-   because Anthropic's docs give only `%APPDATA%\Claude\` and don't cover the MSIX package.
+   *Found in step 5:* the packaged app reads
+   `%LOCALAPPDATA%\Claude-Data\claude_pzs8sxrjxfjjc\claude_desktop_config.json` (shown by
+   Settings → Desktop app → Extensions → Edit config), not `%APPDATA%\Claude\` as Anthropic's
+   docs say. The file also holds the app's own preferences and the app rewrites it, so: quit the
+   app first, then add `mcpServers` as a top-level key.
    `serve` also logs to `%USERPROFILE%\.m365-mcp\server.log`, so the check doesn't depend on
    where the packaged app keeps its own MCP logs. The MSAL app is created on first token use
    (creating it fetches the tenant's OpenID configuration), so startup needs no network.
