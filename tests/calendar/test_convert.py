@@ -194,7 +194,7 @@ def test_recurrence_from_graph_keeps_only_fields_that_apply() -> None:
         "week_of_month": "third",
         "day_of_month": None,
         "month": None,
-        "ends": "never",
+        "ends": None,
         "first_day_of_week": "sunday",
     }
 

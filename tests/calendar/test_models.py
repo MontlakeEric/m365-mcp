@@ -116,11 +116,11 @@ def test_ends_forms() -> None:
     def ends(value: Any) -> Any:
         return RecurrenceInput.model_validate({"pattern": "daily", "ends": value}).ends
 
-    assert ends("never") == "never"
+    assert ends(None) is None
     assert ends({"on_date": "2026-12-31"}) == EndsOnDate(on_date=date(2026, 12, 31))
     assert ends({"after_occurrences": 10}) == EndsAfter(after_occurrences=10)
-    assert RecurrenceInput(pattern="daily").ends == "never"
+    assert RecurrenceInput(pattern="daily").ends is None
     with pytest.raises(ValidationError):
         ends({"after_occurrences": 0})
     with pytest.raises(ValidationError):
-        ends("sometimes")
+        ends("never")

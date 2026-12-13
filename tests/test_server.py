@@ -54,11 +54,16 @@ async def test_calendar_tools_and_instructions(settings: Settings, graph: GraphC
     async with Client(build_server(settings, graph)) as client:
         tools = (await client.list_tools()).tools
         instructions = client.instructions
-    assert [tool.name for tool in tools] == ["calendar_list_categories"]
-    (tool,) = tools
-    assert tool.annotations is not None
-    assert tool.annotations.read_only_hint is True
-    assert "exact category names" in (tool.description or "")
+    by_name = {tool.name: tool for tool in tools}
+    assert sorted(by_name) == [
+        "calendar_get_event",
+        "calendar_list_categories",
+        "calendar_search_events",
+    ]
+    for tool in tools:
+        assert tool.annotations is not None
+        assert tool.annotations.read_only_hint is True
+    assert "exact category names" in (by_name["calendar_list_categories"].description or "")
     assert instructions is not None
     assert instructions.startswith(BASE_INSTRUCTIONS)
     assert "America/New_York" in instructions

@@ -147,9 +147,11 @@ class RecurrenceInput(_Input):
         default=None, ge=1, le=31, description="For absolute_* patterns."
     )
     month: int | None = Field(default=None, ge=1, le=12, description="For *_yearly patterns.")
-    ends: EndsOnDate | EndsAfter | Literal["never"] = Field(
-        default="never",
-        description="{'on_date': 'YYYY-MM-DD'}, {'after_occurrences': N} or 'never'.",
+    ends: EndsOnDate | EndsAfter | None = Field(
+        default=None,
+        description=(
+            "{'on_date': 'YYYY-MM-DD'} or {'after_occurrences': N}; omit (or null) for no end."
+        ),
     )
 
     @field_validator("days_of_week")
@@ -229,7 +231,7 @@ class RecurrenceOut(BaseModel):
     week_of_month: str | None = None
     day_of_month: int | None = None
     month: int | None = None
-    ends: EndsOnDate | EndsAfter | Literal["never"]
+    ends: EndsOnDate | EndsAfter | None = Field(description="null = the series has no end.")
     first_day_of_week: str | None = None
 
 

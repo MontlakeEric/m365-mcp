@@ -289,3 +289,21 @@ def test_token_never_in_errors_or_logs(
     assert TOKEN not in caplog.text
     # Query strings can contain event text, so logs show only the path.
     assert "private text" not in caplog.text
+
+
+@respx.mock
+def test_with_time_zone_shares_the_connection() -> None:
+    route = respx.get(f"{GRAPH_BASE_URL}/me/events").mock(
+        return_value=httpx.Response(200, json={"value": []})
+    )
+    base = GraphClient(lambda: "fake-token")
+    zoned = base.with_time_zone("America/Los_Angeles")
+    zoned.get("/me/events")
+    assert route.calls.last.request.headers["Prefer"] == (
+        'IdType="ImmutableId", outlook.timezone="America/Los_Angeles"'
+    )
+    zoned.close()  # doesn't close the shared connection
+    base.get("/me/events")
+    assert route.calls.last.request.headers["Prefer"] == 'IdType="ImmutableId"'
+    base.close()
+    assert base._http.is_closed

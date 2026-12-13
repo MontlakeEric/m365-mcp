@@ -336,7 +336,7 @@ come back as `ToolError` with Graph's code and message.
   `interval: int = 1`; `days_of_week: list[weekday] | None`;
   `week_of_month: "first" | "second" | "third" | "fourth" | "last" | None` (relative patterns);
   `day_of_month: int | None` (absolute patterns); `month: int | None` (yearly);
-  `ends: {on_date: "YYYY-MM-DD"} | {after_occurrences: int} | "never"`.
+  `ends: {on_date: "YYYY-MM-DD"} | {after_occurrences: int} | null` (omitted or null = no end).
   The server derives `range.startDate` and `firstDayOfWeek`.
 - **Location (output):** `display_name`, `address` (or null), `coordinates` (or null),
   `is_structured: bool`.
@@ -438,6 +438,10 @@ come back as `ToolError` with Graph's code and message.
 ### 3.6 `calendar_copy_location`
 
 - **Input:** `source_event_id`, `target_event_id`, `replace_structured_location: bool = false`.
+- **Behaviour:** GET the source's `location` and PATCH the target with that **raw Graph object**
+  unchanged (`locationUri`, `locationType`, `uniqueId`, `uniqueIdType` included). It never
+  round-trips through the `Location` model, which drops those fields; the spike proved only the
+  raw copy.
 - **Output:** `{target: EventSummary, copied: Location}`.
 - **Description:** "Copy the full location (name, address, coordinates and Outlook's place link)
   from one event to another, so it shows the same place card with directions. Use it to reuse a
@@ -530,13 +534,15 @@ come back as `ToolError` with Graph's code and message.
    - the connector reads, finds and deletes events by this server's ids, so D1 holds.
 7. **Calendar models + convert.** `models.py`, `convert.py` (time zones as IANA names, all-day,
    recurrence, location, body rendering). Heavy unit tests.
-8. **Search + get.** `calendar_search_events`, `calendar_get_event`.
+8. **Search + get.** `calendar_search_events`, `calendar_get_event`. From here on,
+   `ConversionError` (input that's valid alone but not together, such as end before start)
+   reaches Claude as a `ToolError` with its message, like Graph and sign-in errors.
 9. **Create.** `calendar_create_event` (duplicate check + `allow_duplicate`, defaults,
    transactionId, category check, body, recurrence). Repeat the step 6 id check with an event
    made by the real `calendar_create_event` tool, deleted through the connector.
 10. **Update.** `calendar_update_event` (read-before-write, all-day conversion, location guard,
     category add/remove, occurrence refusal, attendee warning).
-11. **Copy location.** `calendar_copy_location`.
+11. **Copy location.** `calendar_copy_location`, copying the raw Graph location object (§3.6).
 12. **Attendees.** `calendar_update_attendees` (allowlist, organizer check, merge, attendees-only
     PATCH). Unit tests for every merge case. *You:* put an address you control on the allowlist and
     check by hand that the invite, a second add (no duplicate email to the first person), and a

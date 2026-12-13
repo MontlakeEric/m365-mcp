@@ -102,7 +102,9 @@ class GraphClient:
         self._max_attempts = max_attempts
         self._max_retry_wait = max_retry_wait
         self._sleep = sleep
+        self._owns_http = http is None
         self._http = http or httpx.Client(timeout=timeout)
+        self._timeout = timeout
 
         prefer = ['IdType="ImmutableId"']
         if prefer_time_zone:
@@ -110,7 +112,25 @@ class GraphClient:
         self._prefer = ", ".join(prefer)
 
     def close(self) -> None:
-        self._http.close()
+        if self._owns_http:
+            self._http.close()
+
+    def with_time_zone(self, time_zone: str) -> "GraphClient":
+        """A client that asks Graph for times in ``time_zone``, sharing this one's connection.
+
+        Closing the returned client leaves the shared connection open; close
+        this one to close it.
+        """
+        return GraphClient(
+            self._token_provider,
+            prefer_time_zone=time_zone,
+            base_url=self._base_url,
+            max_attempts=self._max_attempts,
+            max_retry_wait=self._max_retry_wait,
+            timeout=self._timeout,
+            http=self._http,
+            sleep=self._sleep,
+        )
 
     def __enter__(self) -> "GraphClient":
         return self

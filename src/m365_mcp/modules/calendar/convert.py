@@ -160,13 +160,11 @@ def recurrence_from_graph(value: GraphJson | None) -> RecurrenceOut | None:
     pattern, range_ = value.get("pattern") or {}, value.get("range") or {}
     kind = _PATTERN_FROM_GRAPH.get(pattern.get("type", ""), pattern.get("type", "unknown"))
     relative = kind.startswith("relative")
-    ends: EndsOnDate | EndsAfter | str
+    ends: EndsOnDate | EndsAfter | None = None
     if range_.get("type") == "endDate":
         ends = EndsOnDate(on_date=date.fromisoformat(range_["endDate"]))
     elif range_.get("type") == "numbered":
         ends = EndsAfter(after_occurrences=range_["numberOfOccurrences"])
-    else:
-        ends = "never"
     return RecurrenceOut(
         pattern=kind,
         interval=pattern.get("interval", 1),
@@ -174,7 +172,7 @@ def recurrence_from_graph(value: GraphJson | None) -> RecurrenceOut | None:
         week_of_month=pattern.get("index") if relative else None,
         day_of_month=pattern.get("dayOfMonth") if kind.startswith("absolute") else None,
         month=pattern.get("month") if kind.endswith("yearly") else None,
-        ends=ends,  # type: ignore[arg-type]
+        ends=ends,
         first_day_of_week=pattern.get("firstDayOfWeek"),
     )
 
