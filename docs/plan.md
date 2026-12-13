@@ -1,6 +1,8 @@
 # m365-mcp: phase 1 plan
 
-Status: revision 2, with your decisions applied. Waiting for your go-ahead before the first commit.
+Status (2026-12-13): steps 1–9 done and pushed; next is step 10 (`calendar_update_event`). See
+"Progress" at the end of §4. Revisions since the plan was approved are marked in place
+(D7 revised, §0.15–§0.17, step 6 results).
 Sources were checked on 2026-12-12 against learn.microsoft.com (Graph v1.0), the MSAL Python
 docs and PyPI, and the MCP Python SDK docs and spec. Anything the docs do not settle is marked
 **UNVERIFIED** and gets checked live before tools rely on it (step 6, or the manual check in
@@ -335,9 +337,10 @@ m365-mcp/
     test_graph.py
     calendar/
       test_settings.py
+      test_models.py
       test_convert.py
-      test_service.py
-      test_tools.py
+      test_tools.py         # search + get, error mapping
+      test_create.py        # create, duplicate check, tool descriptions
 ```
 
 - **Module loading:** `server.py` imports `m365_mcp.modules.<name>` for each enabled name with
@@ -609,6 +612,21 @@ come back as `ToolError` with Graph's code and message.
 
 Each step lands with `pytest`, `ruff check`, `ruff format --check` and `deptry .` all passing;
 I stop after each for your review.
+
+**Progress** (all pushed to `origin/main`):
+
+| Step | Commit(s) |
+|---|---|
+| 1 Scaffold | `ef5a5cb` |
+| 2 Settings | `1d2b156`, `722e374` |
+| 3 Graph client | `996d4d8`, `0b520d1` |
+| 4 Auth + CLI | `d3cabdb`, `2a8da8a` |
+| 5 Server + first tool | `58240ba`, `86fadbe` |
+| 6 Graph spike | `b7501f2`, `b028c8d`, `b3653dd` (spike events cleaned up) |
+| 7 Models + convert | `0428f31` |
+| 8 Search + get | `19ceeae`, `c01d355` |
+| 9 Create | `40b1ef1`, `536007b`, `80f0042` |
+| 10–13 | not started; D7 was revised for step 10 in `9470a88` |
 
 ## 5. Deferred (not phase 1)
 

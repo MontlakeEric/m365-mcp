@@ -8,7 +8,8 @@ alongside the Microsoft 365 connector and fill the gaps in it, not replace it.
 
 The design and the build order are in [docs/plan.md](docs/plan.md).
 
-> Status: early. Sign-in works, and the server has one tool, `calendar_list_categories`.
+> Status: phase 1 in progress. Tools so far: `calendar_list_categories`,
+> `calendar_search_events`, `calendar_get_event`, `calendar_create_event`.
 
 ## Requirements
 
