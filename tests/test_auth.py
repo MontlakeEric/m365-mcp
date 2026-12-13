@@ -1,8 +1,11 @@
+import base64
+import json
 import sys
 from pathlib import Path
 from typing import Any
 
 import httpx
+import msal
 import pytest
 import respx
 
@@ -19,7 +22,7 @@ from m365_mcp.graph import GRAPH_BASE_URL
 from m365_mcp.settings import AuthSettings
 
 AUTH = AuthSettings(tenant_id="contoso.example", client_id="11111111-2222-3333-4444-555555555555")
-ACCOUNT = {"username": "alex@contoso.example", "home_account_id": "fake-home-id"}
+ACCOUNT = {"username": "alex@contoso.example", "home_account_id": "fake-uid.fake-tenant"}
 TOKEN = "fake-access-token"
 
 
@@ -38,6 +41,7 @@ class FakeApp:
         self.silent_calls: list[tuple[list[str], dict[str, Any]]] = []
         self.interactive_calls: list[dict[str, Any]] = []
         self.removed: list[dict[str, Any]] = []
+        self.token_cache = msal.TokenCache()
 
     def get_accounts(self) -> list[dict[str, Any]]:
         return list(self._accounts)
@@ -61,6 +65,25 @@ def ok(token: str = TOKEN) -> dict[str, Any]:
         "scope": "User.Read Calendars.ReadWrite",
         "id_token_claims": {"preferred_username": ACCOUNT["username"]},
     }
+
+
+def cache_access_token(app: FakeApp, scope: str) -> None:
+    """Put an access token for ACCOUNT in the fake app's cache, the way MSAL stores one."""
+    uid, utid = ACCOUNT["home_account_id"].split(".")
+    client_info = base64.urlsafe_b64encode(json.dumps({"uid": uid, "utid": utid}).encode())
+    app.token_cache.add(
+        {
+            "client_id": AUTH.client_id,
+            "scope": scope.split(),
+            "token_endpoint": "https://login.microsoftonline.com/contoso.example/oauth2/v2.0/token",
+            "response": {
+                "access_token": TOKEN,
+                "expires_in": 3600,
+                "scope": scope,
+                "client_info": client_info.decode().rstrip("="),
+            },
+        }
+    )
 
 
 def make(app: FakeApp, scopes: tuple[str, ...] = BASE_SCOPES) -> Authenticator:
@@ -109,6 +132,30 @@ def test_silent_token_from_cache() -> None:
     assert make(app, ("User.Read", "Calendars.ReadWrite")).token() == TOKEN
     assert app.silent_calls == [(["User.Read", "Calendars.ReadWrite"], ACCOUNT)]
     assert app.interactive_calls == []
+
+
+def test_cache_hit_reports_scopes_from_the_cached_token() -> None:
+    # MSAL's cache-hit result has no "scope" key; only refreshed results do.
+    app = FakeApp(accounts=[ACCOUNT], silent={"access_token": TOKEN, "token_type": "Bearer"})
+    cache_access_token(app, "User.Read Calendars.ReadWrite MailboxSettings.Read")
+    result = make(app, ("user.read", "Calendars.ReadWrite")).silent()
+    assert result is not None
+    assert result["scope"] == "Calendars.ReadWrite MailboxSettings.Read User.Read"
+
+
+def test_cache_hit_ignores_tokens_that_do_not_cover_the_scopes() -> None:
+    app = FakeApp(accounts=[ACCOUNT], silent={"access_token": TOKEN})
+    cache_access_token(app, "User.Read")
+    result = make(app, ("User.Read", "Calendars.ReadWrite")).silent()
+    assert result is not None
+    assert result["scope"] == ""
+
+
+def test_refreshed_result_keeps_its_own_scopes() -> None:
+    app = FakeApp(accounts=[ACCOUNT], silent=ok())
+    result = make(app).silent()
+    assert result is not None
+    assert result["scope"] == "User.Read Calendars.ReadWrite"
 
 
 def test_falls_back_to_browser_with_timeout() -> None:
@@ -242,7 +289,9 @@ def test_cli_logout(fake_cli: FakeApp, capsys: pytest.CaptureFixture[str]) -> No
 @respx.mock
 def test_cli_whoami(fake_cli: FakeApp, capsys: pytest.CaptureFixture[str]) -> None:
     fake_cli._accounts = [ACCOUNT]
-    fake_cli._silent = ok()
+    # The shape of a real cache hit: no "scope" key.
+    fake_cli._silent = {"access_token": TOKEN, "token_type": "Bearer", "expires_in": 3000}
+    cache_access_token(fake_cli, "User.Read Calendars.ReadWrite MailboxSettings.Read")
     route = respx.get(f"{GRAPH_BASE_URL}/me").mock(
         return_value=httpx.Response(
             200,
@@ -256,7 +305,7 @@ def test_cli_whoami(fake_cli: FakeApp, capsys: pytest.CaptureFixture[str]) -> No
     cli.main(["whoami"])
     out = capsys.readouterr().out
     assert "Alex Example" in out
-    assert "Calendars.ReadWrite" in out
+    assert "Scopes: Calendars.ReadWrite MailboxSettings.Read User.Read" in out
     assert TOKEN not in out
     assert route.calls.last.request.headers["Authorization"] == f"Bearer {TOKEN}"
     assert fake_cli.interactive_calls == []

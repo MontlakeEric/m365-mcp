@@ -138,10 +138,27 @@ class Authenticator:
             return None
         result = self._app.acquire_token_silent(self.scopes, account=accounts[0])
         if result and "access_token" in result:
+            # A cache hit carries no "scope" (only a refresh does), so take the
+            # granted scopes from the cached access token's entry instead.
+            if "scope" not in result:
+                result = {**result, "scope": self._cached_scopes(accounts[0])}
             return result
         if result:
             log.info("Silent sign-in failed: %s", result.get("error", "unknown error"))
         return None
+
+    def _cached_scopes(self, account: dict[str, Any]) -> str:
+        """Scopes of the cached access token that covers :attr:`scopes`, or ""."""
+        wanted = {scope.lower() for scope in self.scopes}
+        entries = self._app.token_cache.search(
+            msal.TokenCache.CredentialType.ACCESS_TOKEN,
+            query={"home_account_id": account.get("home_account_id")},
+        )
+        for entry in entries:
+            target = entry.get("target", "")
+            if wanted <= {scope.lower() for scope in target.split()}:
+                return target
+        return ""
 
     def interactive(self, timeout: int | None = None) -> dict[str, Any]:
         """Sign in through the browser. Raises AuthError if it fails or times out."""

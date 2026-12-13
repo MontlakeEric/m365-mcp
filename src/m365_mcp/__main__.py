@@ -14,15 +14,24 @@ from m365_mcp.graph import GraphClient, GraphError
 from m365_mcp.server import build_server
 from m365_mcp.settings import SettingsError, load_settings
 
+LOG_LEVEL = logging.INFO
+
+# Libraries whose INFO/DEBUG output breaks our logging rules: httpx and
+# httpcore log full request URLs (query strings hold event subjects and
+# dates), and msal logs the full authorize URL. Their warnings still show.
+NOISY_LOGGERS = ("httpx", "httpcore", "msal", "msal_extensions", "urllib3")
+
 
 def _configure_logging() -> None:
     # Over stdio, stdout carries the JSON-RPC messages, so any stray output
     # there breaks the connection. All logging goes to stderr instead.
     logging.basicConfig(
         stream=sys.stderr,
-        level=logging.INFO,
+        level=LOG_LEVEL,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
+    for name in NOISY_LOGGERS:
+        logging.getLogger(name).setLevel(logging.WARNING)
 
 
 def _build_parser() -> argparse.ArgumentParser:
