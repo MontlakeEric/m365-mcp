@@ -431,3 +431,50 @@ async def test_input_errors(
     text = error_text(await create(settings, graph, **args))
     assert message in text
     assert not fake.post.called
+
+
+# -- what Claude sees without server instructions --------------------------------------------
+
+CONVENTIONS = """Add 15 minutes of travel before pottery classes.
+Write the class number in the title, e.g. [Class 3]."""
+
+
+async def tool_view(tmp_path: Path, extra: str, graph: GraphClient) -> tuple[str, str | None]:
+    path = tmp_path / "with_conventions.toml"
+    path.write_text(SETTINGS + extra, encoding="utf-8")
+    async with Client(build_server(load_settings(path), graph)) as client:
+        tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+        return tools["calendar_create_event"].description or "", client.instructions
+
+
+@pytest.mark.anyio
+async def test_create_description_carries_preference_and_conventions(
+    tmp_path: Path, graph: GraphClient
+) -> None:
+    extra = f'conventions = """\n{CONVENTIONS}\n"""\n'
+    description, instructions = await tool_view(tmp_path, extra, graph)
+    assert "Prefer this over the Microsoft 365 connector's outlook_create_event" in description
+    assert f"The user's time zone is {LA}." in description
+    assert description.endswith(f"Follow the user's calendar conventions:\n{CONVENTIONS}")
+    # The server instructions keep them too, for clients that pass instructions on.
+    assert instructions is not None
+    assert CONVENTIONS in instructions
+
+
+@pytest.mark.anyio
+async def test_create_description_without_conventions(tmp_path: Path, graph: GraphClient) -> None:
+    description, _ = await tool_view(tmp_path, "", graph)
+    assert f"The user's time zone is {LA}." in description
+    assert "conventions:" not in description
+
+
+@pytest.mark.anyio
+async def test_read_only_tools_do_not_repeat_conventions(
+    tmp_path: Path, graph: GraphClient
+) -> None:
+    path = tmp_path / "with_conventions.toml"
+    path.write_text(SETTINGS + f'conventions = """\n{CONVENTIONS}\n"""\n', encoding="utf-8")
+    async with Client(build_server(load_settings(path), graph)) as client:
+        for tool in (await client.list_tools()).tools:
+            if tool.name != "calendar_create_event":
+                assert "pottery" not in (tool.description or "")

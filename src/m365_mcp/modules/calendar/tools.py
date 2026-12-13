@@ -53,6 +53,42 @@ def _tool_errors[**P, R](func: Callable[P, R]) -> Callable[P, R]:
     return wrapper
 
 
+CREATE_DESCRIPTION = (
+    "Create an event on your own calendar with categories, a reminder, a structured "
+    "location and optional recurrence. Prefer this over the Microsoft 365 connector's "
+    "outlook_create_event for events on the user's own calendar: only this tool applies the "
+    "user's default categories and reminder, body format and conventions. It never sends "
+    "invitations; to invite family members, finish the event first and then use "
+    "calendar_update_attendees. Timed events take start and end as local time plus an IANA "
+    "time zone, and the two may differ (a flight from America/New_York to "
+    "America/Los_Angeles). All-day events take is_all_day: true with start_date and end_date, "
+    "end inclusive: a single day is start_date = end_date. For a location, give the name and "
+    "full street address; Outlook then shows the place card with directions (coordinates are "
+    "optional). Pass the body as body_lines, one fact per line, with no HTML; the server "
+    "formats it. If categories or the reminder are omitted, the user's defaults apply. "
+    "Recurrence example, third Sunday of every month: {pattern: 'relative_monthly', "
+    "days_of_week: ['sunday'], week_of_month: 'third'}; the start must be the first "
+    "occurrence. If an event with the same subject and start already exists, nothing is "
+    "created and the existing event is returned with created: false; tell the user, and only "
+    "retry with allow_duplicate: true if they confirm they want a second copy."
+)
+
+
+def with_user_context(description: str, settings: CalendarSettings) -> str:
+    """Add the user's time zone and conventions to a tool description.
+
+    Some clients (the Claude desktop app relaying to claude.ai chats) pass tool
+    descriptions on but drop the server instructions, so anything Claude must
+    follow when creating or changing events also goes in the description of
+    the tools that do it. Built at registration from local settings, so
+    nothing personal is in the code.
+    """
+    parts = [description, f"The user's time zone is {settings.time_zone}."]
+    if conventions := settings.conventions.strip():
+        parts.append(f"Follow the user's calendar conventions:\n{conventions}")
+    return "\n\n".join(parts)
+
+
 def describe_validation_error(exc: ValidationError) -> str:
     """One line per problem, naming the field, without pydantic's boilerplate."""
     problems = []
@@ -147,23 +183,7 @@ def register_tools(server: MCPServer, context: ModuleContext) -> None:
         name="calendar_create_event",
         title="Create a calendar event",
         annotations=CREATES,
-        description=(
-            "Create an event on your own calendar with categories, a reminder, a structured "
-            "location and optional recurrence. It never sends invitations; to invite family "
-            "members, finish the event first and then use calendar_update_attendees. Timed "
-            "events take start and end as local time plus an IANA time zone, and the two may "
-            "differ (a flight from America/New_York to America/Los_Angeles). All-day events "
-            "take is_all_day: true with start_date and end_date, end inclusive: a single day "
-            "is start_date = end_date. For a location, give the name and full street address; "
-            "Outlook then shows the place card with directions (coordinates are optional). "
-            "Pass the body as body_lines, one fact per line, with no HTML; the server formats "
-            "it. If categories or the reminder are omitted, the user's defaults apply. "
-            "Recurrence example, third Sunday of every month: {pattern: 'relative_monthly', "
-            "days_of_week: ['sunday'], week_of_month: 'third'}; the start must be the first "
-            "occurrence. If an event with the same subject and start already exists, nothing "
-            "is created and the existing event is returned with created: false; tell the user, "
-            "and only retry with allow_duplicate: true if they confirm they want a second copy."
-        ),
+        description=with_user_context(CREATE_DESCRIPTION, settings),
     )
     @_tool_errors
     def calendar_create_event(

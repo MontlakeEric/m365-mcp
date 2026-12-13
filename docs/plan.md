@@ -91,6 +91,12 @@ Things that were missing:
     The `calendar_update_attendees` description tells Claude to always use it for invitations and
     never the connector's attendee fields, and the README says the connector isn't bound by the
     allowlist.
+15. **Server instructions don't always reach Claude (found 2026-12-13).** In a claude.ai chat
+    the desktop app relays this server's tools and their descriptions, but not its MCP
+    `instructions`. A chat asked to create an event used the connector's `outlook_create_event`
+    and never saw the conventions. So anything Claude must follow when creating or changing
+    events goes in the description of the tools that do it, built at registration from local
+    settings (see Q8). The instructions stay, for clients that pass them on.
 
 ---
 
@@ -268,6 +274,15 @@ email = "sam@example.com"
 Say *when* to use the tool and when to use the connector instead; state defaults; give one
 concrete example for anything easy to get wrong. Anything that emails people says so and tells
 Claude to confirm first. Drafts are in §3.
+
+Because some clients drop the server instructions (§0.15), the tools that write events
+(`calendar_create_event`, and `calendar_update_event` in step 10) carry their own context:
+- a sentence telling Claude to prefer them over the connector's `outlook_create_event` /
+  `outlook_update_event` for events on the user's own calendar;
+- the user's time zone and the `conventions` text from `settings.local.toml`, appended at
+  registration (`with_user_context` in `tools.py`). Nothing personal is in the repo; tests use
+  made-up conventions.
+Read-only tools don't repeat the conventions.
 
 ---
 
@@ -555,7 +570,9 @@ come back as `ToolError` with Graph's code and message.
    theirs), so past single events read back with `reminder_minutes: null`. Nothing in this
    server "fixes" reminders on past events.
 10. **Update.** `calendar_update_event` (read-before-write, all-day conversion, location guard,
-    category add/remove, occurrence and series edits per D7 (revised), attendee warning).
+    category add/remove, occurrence and series edits per D7 (revised), attendee warning). Its
+    description says to prefer it over the connector's `outlook_update_event` and carries the
+    time zone and conventions, like create (Q8).
     Live check (the connector reports success even for ids that don't exist, so each result is
     confirmed by reading the calendar back):
     1. Create a test series with `calendar_create_event` (no attendees, reminders off, free).
