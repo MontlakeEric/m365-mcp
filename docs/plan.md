@@ -505,11 +505,17 @@ come back as `ToolError` with Graph's code and message.
 6. **Graph spike (no product code).** A throwaway script against a test event with no attendees,
    to confirm: all-day → timed PATCH; IANA zones accepted or not; map pin from copied location
    and from typed address/coordinates; calendarView paging. Results go in `docs/graph-notes.md`.
+   **Id compatibility with the connector** (D1 dropped `delete_event` on this assumption): the
+   script creates a test event through `GraphClient` (same `ImmutableId` header the tools use) and
+   prints its id. *You* then ask Claude to read that id with the connector's `read_resource`
+   / `outlook_calendar_search` and delete it with `outlook_delete_event`, and we confirm that both
+   work on the same id. If they don't, D1 is revisited before step 7.
 7. **Calendar models + convert.** `models.py`, `convert.py` (time zones, all-day, recurrence,
    location, body rendering). Heavy unit tests.
 8. **Search + get.** `calendar_search_events`, `calendar_get_event`.
 9. **Create.** `calendar_create_event` (duplicate check + `allow_duplicate`, defaults,
-   transactionId, category check, body, recurrence).
+   transactionId, category check, body, recurrence). Repeat the step 6 id check with an event
+   made by the real `calendar_create_event` tool, deleted through the connector.
 10. **Update.** `calendar_update_event` (read-before-write, all-day conversion, location guard,
     category add/remove, occurrence refusal, attendee warning).
 11. **Copy location.** `calendar_copy_location`.
