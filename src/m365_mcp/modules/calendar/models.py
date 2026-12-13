@@ -375,6 +375,11 @@ class Attendee(BaseModel):
     response: str = Field(description="none, accepted, declined, tentativelyAccepted, ...")
 
 
+class Organizer(BaseModel):
+    name: str | None
+    email: str
+
+
 class RecurrenceOut(BaseModel):
     """A series' pattern, in the same shape as RecurrenceInput."""
 
@@ -412,6 +417,9 @@ class EventDetail(EventSummary):
     body_html: str
     recurrence: RecurrenceOut | None
     is_organizer: bool
+    organizer: Organizer | None = Field(
+        description="Who organized the event (the user when is_organizer is true)."
+    )
     attendees: list[Attendee] = Field(
         description="People invited, without the organizer, with their responses."
     )

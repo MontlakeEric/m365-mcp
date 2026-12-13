@@ -134,7 +134,10 @@ network errors retried for GET/PATCH/DELETE but for POST only when the caller ma
 `error.code` and `error.message`. **Revised 2026-12-13** (after a live 503 + read timeout, see
 graph-notes): max **4** tries (waits 1, 2, 4 s); each retry is logged at INFO with only the
 method, attempt and status or exception class (no URL, path or query), giving up is a WARNING,
-and the error says how many attempts were made and that trying again shortly usually works. It uses sync `httpx.Client`; MSAL is sync, and the SDK runs sync
+and the error says how many attempts were made and that trying again shortly usually works.
+**Also 2026-12-13:** an overall deadline of 45 s per call. Each attempt's timeout is cut to the
+time left, and no retry or `Retry-After` wait starts unless 5 s would be left for the attempt;
+giving up says Microsoft Graph is having trouble and to try again shortly. It uses sync `httpx.Client`; MSAL is sync, and the SDK runs sync
 tools on a worker thread.
 
 ### Q2. Graph details (checked)
@@ -384,7 +387,10 @@ come back as `ToolError` with Graph's code and message.
   (`single` / `occurrence` / `exception` / `series_master`), `series_master_id`,
   `attendee_count`, `web_link`.
 - **EventDetail (output):** EventSummary plus `body_html`, `recurrence` (RecurrenceInput shape, or
-  null), `is_organizer`, `attendees: list[Attendee]`, `warnings: list[str]`.
+  null), `is_organizer`, `attendees: list[Attendee]`, `warnings: list[str]`. **Revised
+  2026-12-13:** `attendees` and `attendee_count` leave out the organizer, and EventDetail adds
+  `organizer: {name, email}` (null without an address), so invitations from other people
+  still show who sent them. EventSummary has no organizer field.
 
 ### 3.1 `calendar_list_categories`
 
@@ -666,7 +672,7 @@ I stop after each for your review.
 | 8 Search + get | `19ceeae`, `c01d355` |
 | 9 Create | `40b1ef1`, `536007b`, `80f0042` |
 | 10 Update | `6c5ffdf`, `bd9b76b`, `09c4a92` |
-| 11 Copy location | `e355e66`; attendee count and retry follow-up in the next commit (awaiting review) |
+| 11 Copy location | `e355e66`, `a9f21c0`; retry deadline and organizer field in the next commit (awaiting review) |
 | 12–13 | not started |
 
 ## 5. Deferred (not phase 1)

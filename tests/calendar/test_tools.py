@@ -239,6 +239,7 @@ async def test_get_event(settings: Settings, graph: GraphClient) -> None:
     out = result.structured_content
     assert out["body_html"] == "<div>Bring clay tools</div>"
     assert out["attendees"][0]["email"] == "alex@example.com"
+    assert "organizer" in out  # null here: this fake event has no organizer
     assert out["location"]["is_structured"] is True
     request = route.calls.last.request
     # The id is trimmed and percent-encoded as one path segment.

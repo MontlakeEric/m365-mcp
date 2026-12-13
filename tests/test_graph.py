@@ -11,11 +11,23 @@ EVENTS = f"{GRAPH_BASE_URL}/me/events"
 
 
 class FakeSleep:
+    """Fake time: sleeping advances the clock, and so can a slow fake request."""
+
     def __init__(self) -> None:
         self.waits: list[float] = []
+        self.now = 1000.0
 
     def __call__(self, seconds: float) -> None:
         self.waits.append(seconds)
+        self.now += seconds
+
+    def clock(self) -> float:
+        return self.now
+
+    def time_out(self, request: httpx.Request) -> httpx.Response:
+        """A request that hangs for its whole read timeout, then fails."""
+        self.now += request.extensions["timeout"]["read"]
+        raise httpx.ReadTimeout("The read operation timed out", request=request)
 
 
 @pytest.fixture
@@ -25,7 +37,7 @@ def sleep() -> FakeSleep:
 
 @pytest.fixture
 def client(sleep: FakeSleep) -> GraphClient:
-    return GraphClient(lambda: TOKEN, sleep=sleep)
+    return GraphClient(lambda: TOKEN, sleep=sleep, clock=sleep.clock)
 
 
 def graph_error(status: int, code: str, message: str, **headers: str) -> httpx.Response:
@@ -194,7 +206,7 @@ def test_gives_up_after_max_attempts(client: GraphClient, sleep: FakeSleep) -> N
     assert info.value.status == 429
     assert route.call_count == 4
     assert sleep.waits == [1.0, 1.0, 1.0]
-    assert "after 4 attempts" in str(info.value)
+    assert "having trouble right now (gave up after 4 attempt(s) in 3s)" in str(info.value)
     assert "try again shortly" in str(info.value)
 
 
@@ -262,7 +274,9 @@ def test_idempotent_methods_retry_network_errors_until_attempts_run_out(
             client.get("/me/events")
     assert route.call_count == 4
     assert sleep.waits == [1.0, 2.0, 4.0]
-    assert "network error after 4 attempts: ReadTimeout" in str(info.value)
+    text = str(info.value)
+    assert "network error: ReadTimeout" in text
+    assert "gave up after 4 attempt(s)" in text
 
 
 @respx.mock
@@ -295,7 +309,77 @@ def test_giving_up_is_a_warning(
     with pytest.raises(GraphError):
         client.get("/me/events")
     (warning,) = [r for r in caplog.records if r.levelno == logging.WARNING]
-    assert warning.getMessage() == "Graph GET failed after 4 attempts (503)"
+    assert warning.getMessage() == "Graph GET gave up after 4 attempt(s) in 7s (503)"
+
+
+# -- the per-call deadline (45 s) ------------------------------------------------------
+
+
+@respx.mock
+def test_slow_attempts_stop_at_the_deadline(client: GraphClient, sleep: FakeSleep) -> None:
+    # Like the live case: attempts that hang until they time out.
+    start = sleep.now
+    route = respx.get(EVENTS).mock(side_effect=sleep.time_out)
+    with pytest.raises(GraphError) as info:
+        client.get("/me/events")
+    # 30 s, wait 1 s, then only the 14 s left; no room for a third attempt.
+    assert [call.request.extensions["timeout"]["read"] for call in route.calls] == [30.0, 14.0]
+    assert sleep.waits == [1.0]
+    assert sleep.now - start == 45.0
+    text = str(info.value)
+    assert "network error: ReadTimeout" in text
+    assert "Microsoft Graph is having trouble right now" in text
+    assert "gave up after 2 attempt(s) in 45s" in text
+    assert "try again shortly" in text
+
+
+@respx.mock
+def test_no_retry_after_wait_past_the_deadline(client: GraphClient, sleep: FakeSleep) -> None:
+    route = respx.get(EVENTS)
+    route.side_effect = [
+        graph_error(429, "TooManyRequests", "slow down", **{"Retry-After": "20"}),
+        # 20 s in, waiting 25 s more would leave no time for the attempt.
+        graph_error(429, "TooManyRequests", "slow down", **{"Retry-After": "25"}),
+        httpx.Response(200, json={}),
+    ]
+    with pytest.raises(GraphError) as info:
+        client.get("/me/events")
+    assert route.call_count == 2
+    assert sleep.waits == [20.0]
+    assert info.value.status == 429
+    assert "gave up after 2 attempt(s) in 20s" in str(info.value)
+
+
+@respx.mock
+def test_retry_that_fits_the_deadline_goes_ahead(client: GraphClient, sleep: FakeSleep) -> None:
+    route = respx.get(EVENTS)
+    route.side_effect = [
+        graph_error(503, "ServiceUnavailable", "busy", **{"Retry-After": "25"}),
+        httpx.Response(200, json={"ok": True}),
+    ]
+    assert client.get("/me/events") == {"ok": True}
+    assert sleep.waits == [25.0]
+    # The attempt after the wait gets only the 20 s left.
+    assert route.calls.last.request.extensions["timeout"]["read"] == 20.0
+
+
+@respx.mock
+def test_deadline_is_per_call(client: GraphClient, sleep: FakeSleep) -> None:
+    route = respx.get(EVENTS).mock(side_effect=sleep.time_out)
+    with pytest.raises(GraphError):
+        client.get("/me/events")
+    route.mock(side_effect=None, return_value=httpx.Response(200, json={"ok": True}))
+    # A new call starts with a full budget.
+    assert client.get("/me/events") == {"ok": True}
+    assert route.calls.last.request.extensions["timeout"]["read"] == 30.0
+
+
+@respx.mock
+def test_post_network_error_has_no_trouble_note(client: GraphClient) -> None:
+    respx.post(EVENTS).mock(side_effect=httpx.ReadTimeout("timed out"))
+    with pytest.raises(GraphError) as info:
+        client.post("/me/events", {})
+    assert "having trouble" not in str(info.value)
 
 
 @respx.mock

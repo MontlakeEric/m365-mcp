@@ -512,4 +512,25 @@ def test_attendees_of_someone_elses_meeting() -> None:
             attendee("Sam Example", "sam@example.com", "accepted"),
         ],
     )
-    assert [a.email for a in detail_from_graph(event).attendees] == ["sam@example.com"]
+    detail = detail_from_graph(event)
+    assert [a.email for a in detail.attendees] == ["sam@example.com"]
+    # The organizer is still shown, in its own field.
+    assert detail.organizer is not None
+    assert (detail.organizer.name, detail.organizer.email) == ("Alex Example", "alex@example.com")
+    assert detail.is_organizer is False
+
+
+@pytest.mark.parametrize(
+    "organizer",
+    [None, {}, {"emailAddress": {}}, {"emailAddress": {"name": "No Address", "address": ""}}],
+)
+def test_organizer_without_an_address_is_null(organizer: Any) -> None:
+    assert detail_from_graph(graph_event(organizer=organizer)).organizer is None
+
+
+def test_organizer_without_a_name() -> None:
+    detail = detail_from_graph(
+        graph_event(organizer={"emailAddress": {"address": "sam@example.com"}})
+    )
+    assert detail.organizer is not None
+    assert (detail.organizer.name, detail.organizer.email) == (None, "sam@example.com")

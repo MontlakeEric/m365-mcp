@@ -29,6 +29,7 @@ from m365_mcp.modules.calendar.models import (
     EventType,
     Location,
     LocationInput,
+    Organizer,
     RecurrenceInput,
     RecurrenceOut,
     local_date_time,
@@ -306,6 +307,14 @@ def attendee_from_graph(value: GraphJson) -> Attendee:
     )
 
 
+def organizer_from_graph(value: GraphJson | None) -> Organizer | None:
+    email = (value or {}).get("emailAddress") or {}
+    address = (email.get("address") or "").strip()
+    if not address:
+        return None
+    return Organizer(name=email.get("name") or None, email=address)
+
+
 def detail_from_graph(event: GraphJson, warnings: Iterable[str] = ()) -> EventDetail:
     summary = summary_from_graph(event)
     return EventDetail(
@@ -313,6 +322,7 @@ def detail_from_graph(event: GraphJson, warnings: Iterable[str] = ()) -> EventDe
         body_html=(event.get("body") or {}).get("content") or "",
         recurrence=recurrence_from_graph(event.get("recurrence")),
         is_organizer=bool(event.get("isOrganizer")),
+        organizer=organizer_from_graph(event.get("organizer")),
         attendees=[attendee_from_graph(a) for a in other_attendees(event)],
         warnings=list(warnings),
     )

@@ -8,8 +8,9 @@ It does the few things every module needs and nothing more:
 - follows ``@odata.nextLink`` paging
 - retries throttling (429) and temporary outages (503, 504), honouring
   ``Retry-After``, and network errors (timeouts, dropped connections) on
-  requests that are safe to repeat; each retry is logged at INFO with only
-  the method, attempt and status or error type (no URL, no query string)
+  requests that are safe to repeat, all within an overall deadline per call;
+  each retry is logged at INFO with only the method, attempt and status or
+  error type (no URL, no query string)
 - turns Graph's error body into a :class:`GraphError` whose message can go
   straight back to Claude
 
@@ -37,6 +38,11 @@ TokenProvider = Callable[[], str]
 # Statuses where Graph tells us to try again later. Graph hasn't processed the
 # request in these cases, so they're safe to retry even for POST.
 RETRY_STATUSES = frozenset({429, 503, 504})
+
+# One call, retries included, ends within this many seconds (the MCP client is
+# waiting), and a retry isn't started with less than MIN_ATTEMPT_SECONDS left.
+DEFAULT_DEADLINE = 45.0
+MIN_ATTEMPT_SECONDS = 5.0
 
 
 class GraphError(Exception):
@@ -86,8 +92,10 @@ class GraphClient:
         max_attempts: int = 4,
         max_retry_wait: float = 30.0,
         timeout: float = 30.0,
+        deadline: float = DEFAULT_DEADLINE,
         http: httpx.Client | None = None,
         sleep: Callable[[float], None] = time.sleep,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         """
         Args:
@@ -97,13 +105,20 @@ class GraphClient:
             max_attempts: total tries per request, including the first.
             max_retry_wait: if Graph asks us to wait longer than this, give up
                 instead of blocking the tool call.
-            http, sleep: injectable for tests.
+            timeout: the most one attempt may take.
+            deadline: the most one call may take, retries and waits included.
+                Each attempt's timeout is cut to the time left, and no retry
+                (or Retry-After wait) starts that wouldn't leave
+                MIN_ATTEMPT_SECONDS for the attempt.
+            http, sleep, clock: injectable for tests.
         """
         self._token_provider = token_provider
         self._base_url = base_url.rstrip("/")
         self._max_attempts = max_attempts
         self._max_retry_wait = max_retry_wait
         self._sleep = sleep
+        self._clock = clock
+        self._deadline = deadline
         self._owns_http = http is None
         self._http = http or httpx.Client(timeout=timeout)
         self._timeout = timeout
@@ -130,8 +145,10 @@ class GraphClient:
             max_attempts=self._max_attempts,
             max_retry_wait=self._max_retry_wait,
             timeout=self._timeout,
+            deadline=self._deadline,
             http=self._http,
             sleep=self._sleep,
+            clock=self._clock,
         )
 
     def __enter__(self) -> "GraphClient":
@@ -214,47 +231,67 @@ class GraphClient:
             # GET, PATCH with the same body, and DELETE are safe to repeat.
             retry_network = method != "POST"
 
+        started = self._clock()
+        give_up_at = started + self._deadline
         for attempt in range(1, self._max_attempts + 1):
-            last_attempt = attempt == self._max_attempts
+            # Each attempt gets only the time left, so the whole call ends by the deadline.
+            timeout = max(0.0, min(self._timeout, give_up_at - self._clock()))
             try:
                 response = self._http.request(
-                    method, url, params=params, json=json, headers=self._headers()
+                    method,
+                    url,
+                    params=params,
+                    json=json,
+                    headers=self._headers(),
+                    timeout=timeout,
                 )
             except httpx.TransportError as exc:
                 reason = exc.__class__.__name__
+                message = f"network error: {reason}: {exc}"
                 if not retry_network:
-                    raise GraphError(f"network error: {reason}: {exc}") from exc
-                if last_attempt:
-                    self._log_give_up(method, attempt, reason)
-                    raise GraphError(
-                        f"network error after {attempt} attempts: {reason}: {exc}. This is "
-                        "usually temporary; try again shortly."
-                    ) from exc
-                self._log_retry(method, attempt, reason, _backoff(attempt))
-                continue
+                    raise GraphError(message) from exc
+                if self._can_retry(attempt, _backoff(attempt), give_up_at):
+                    self._log_retry(method, attempt, reason, _backoff(attempt))
+                    continue
+                raise GraphError(self._give_up(method, attempt, reason, started, message)) from exc
 
             log.debug("%s %s -> %s", method, _path(url), response.status_code)
-            if response.status_code in RETRY_STATUSES and not last_attempt:
+            if response.status_code in RETRY_STATUSES:
                 wait = _retry_after(response)
                 if wait is None:  # not `or`: a Retry-After of 0 means "retry now"
                     wait = _backoff(attempt)
-                if wait <= self._max_retry_wait:
+                if wait <= self._max_retry_wait and self._can_retry(attempt, wait, give_up_at):
                     self._log_retry(method, attempt, str(response.status_code), wait)
                     continue
-            if response.is_error:
                 error = _error_from(response)
-                if response.status_code in RETRY_STATUSES and attempt > 1:
-                    self._log_give_up(method, attempt, str(response.status_code))
-                    error.message += (
-                        f" (after {attempt} attempts; this is usually temporary, so try "
-                        "again shortly)"
-                    )
+                error.message = self._give_up(
+                    method, attempt, str(response.status_code), started, error.message
+                )
                 raise error
+            if response.is_error:
+                raise _error_from(response)
             if response.status_code == 204 or not response.content:
                 return {}
             return response.json()
 
         raise AssertionError("unreachable")  # pragma: no cover
+
+    def _can_retry(self, attempt: int, wait: float, give_up_at: float) -> bool:
+        """Another attempt is left, and the wait plus a useful attempt fit before the deadline."""
+        return (
+            attempt < self._max_attempts
+            and self._clock() + wait + MIN_ATTEMPT_SECONDS <= give_up_at
+        )
+
+    def _give_up(self, method: str, attempt: int, reason: str, started: float, message: str) -> str:
+        elapsed = self._clock() - started
+        log.warning(
+            "Graph %s gave up after %d attempt(s) in %.0fs (%s)", method, attempt, elapsed, reason
+        )
+        return (
+            f"{message}. Microsoft Graph is having trouble right now (gave up after {attempt} "
+            f"attempt(s) in {elapsed:.0f}s); try again shortly."
+        )
 
     def _log_retry(self, method: str, attempt: int, reason: str, wait: float) -> None:
         # Never the URL: paths hold event ids and queries hold search text.
@@ -267,9 +304,6 @@ class GraphClient:
             wait,
         )
         self._sleep(wait)
-
-    def _log_give_up(self, method: str, attempt: int, reason: str) -> None:
-        log.warning("Graph %s failed after %d attempts (%s)", method, attempt, reason)
 
 
 def _backoff(attempt: int) -> float:
