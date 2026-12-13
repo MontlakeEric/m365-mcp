@@ -479,6 +479,7 @@ async def test_read_only_tools_do_not_repeat_conventions(
             if tool.name not in {
                 "calendar_copy_location",
                 "calendar_create_event",
+                "calendar_update_attendees",
                 "calendar_update_event",
             }:
                 assert "pottery" not in (tool.description or "")

@@ -12,6 +12,7 @@ in ``docs/graph-notes.md``:
 
 import html
 from collections.abc import Iterable
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -34,7 +35,7 @@ from m365_mcp.modules.calendar.models import (
     RecurrenceOut,
     local_date_time,
 )
-from m365_mcp.modules.calendar.settings import LINES_PLACEHOLDER, BodyFormat
+from m365_mcp.modules.calendar.settings import LINES_PLACEHOLDER, BodyFormat, Invitee
 
 FIRST_DAY_OF_WEEK = "sunday"
 
@@ -326,3 +327,74 @@ def detail_from_graph(event: GraphJson, warnings: Iterable[str] = ()) -> EventDe
         attendees=[attendee_from_graph(a) for a in other_attendees(event)],
         warnings=list(warnings),
     )
+
+
+# -- attendees --------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class AttendeeMerge:
+    """The result of :func:`merge_attendees`. Labels are 'Name <address>'."""
+
+    attendees: list[GraphJson]
+    invited: list[str] = field(default_factory=list)
+    removed: list[str] = field(default_factory=list)
+    unchanged: list[str] = field(default_factory=list)
+
+    @property
+    def changed(self) -> bool:
+        return bool(self.invited or self.removed)
+
+
+def invitee_label(invitee: Invitee) -> str:
+    return f"{invitee.name} <{invitee.email}>"
+
+
+def merge_attendees(
+    current: list[GraphJson],
+    add: Iterable[Invitee],
+    remove: Iterable[Invitee],
+    attendee_type: str,
+) -> AttendeeMerge:
+    """The event's raw Graph ``attendees`` with ``add`` appended and ``remove`` dropped.
+
+    Every entry neither added nor removed is kept exactly as Graph returned it
+    (other people, their type and response, the organizer's own entry if the
+    event lists it), since the PATCH replaces the whole list. Addresses match
+    case-insensitively. Adding someone already there and removing someone who
+    isn't are reported as unchanged, and an existing attendee's type is never
+    changed.
+    """
+    attendees = list(current)
+    invited: list[str] = []
+    removed: list[str] = []
+    unchanged: list[str] = []
+    seen: set[str] = set()
+    for invitee in remove:
+        key = invitee.email.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        kept = [a for a in attendees if _address(a.get("emailAddress")) != key]
+        if len(kept) == len(attendees):
+            unchanged.append(f"{invitee_label(invitee)}: not on the event")
+        else:
+            removed.append(invitee_label(invitee))
+        attendees = kept
+    present = {_address(a.get("emailAddress")) for a in attendees}
+    for invitee in add:
+        key = invitee.email.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        if key in present:
+            unchanged.append(f"{invitee_label(invitee)}: already invited")
+            continue
+        attendees.append(
+            {
+                "emailAddress": {"address": invitee.email, "name": invitee.name},
+                "type": attendee_type,
+            }
+        )
+        invited.append(invitee_label(invitee))
+    return AttendeeMerge(attendees, invited, removed, unchanged)

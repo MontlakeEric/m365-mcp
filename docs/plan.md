@@ -1,7 +1,7 @@
 # m365-mcp: phase 1 plan
 
-Status (2026-12-13): steps 1–11 done and pushed; next is step 12
-(`calendar_update_attendees`; see the notes under step 12 in §4). See "Progress" at the end of §4. Revisions since the plan was
+Status (2026-12-13): steps 1–11 done and pushed; step 12 (`calendar_update_attendees`)
+is committed and waits for your manual invite check (see the step 12 notes in §4). See "Progress" at the end of §4. Revisions since the plan was
 approved are marked in place (D7 revised, §0.15–§0.17, step 6, 10 and 11 results).
 Sources were checked on 2026-12-12 against learn.microsoft.com (Graph v1.0), the MSAL Python
 docs and PyPI, and the MCP Python SDK docs and spec. Anything the docs do not settle is marked
@@ -541,7 +541,17 @@ come back as `ToolError` with Graph's code and message.
      `attendees` (the full merged list), so Graph notifies only the changed attendees.
   5. GET again and return the final list.
 - **Output:** `{event: EventSummary, attendees: list[Attendee], invited: list[str],
-  removed: list[str], unchanged: list[str]}`.
+  removed: list[str], unchanged: list[str]}`. **Revised in step 12:** adds `scope`
+  (`event` / `series`) and `warnings`, like the other write tools. Entries read
+  `Name <address>`; an unchanged one says why (`: already invited` / `: not on the event`).
+  `attendees` leaves out the organizer, like every output.
+- **Decided in step 12:** the allowlist is checked before the event is read, so a refusal
+  costs no Graph call; adding and removing the same person in one call is refused; the
+  organizer's own address can't be added or removed (refused, even if it's on the
+  allowlist); an attendee already on the event keeps their type and response (adding them
+  again doesn't change optional to required); removing drops every entry with that
+  address; the read-back warns if someone added is missing or someone removed is still
+  there.
 - **Description:** "Invite family members to an event on your own calendar, or remove them.
   Always use this tool for invitations. Never set attendees with the Microsoft 365 connector's
   `outlook_create_event` or `outlook_update_event`, because only this tool checks the user's
@@ -553,6 +563,10 @@ come back as `ToolError` with Graph's code and message.
   are left untouched. Do this as the last step: after people are invited, every change to the
   event emails them an update."
 - Annotations: not read-only, destructive (sends email), idempotent, open-world.
+- **Revised in step 12:** the description also takes the time zone and conventions
+  (`with_user_context`), names `series_master_id`, says an occurrence's own id is refused,
+  and says the whole call is refused if anyone isn't on the allowlist. It doesn't list
+  the allowlist's names (they're personal; a refusal lists them).
 
 ---
 
@@ -677,6 +691,12 @@ come back as `ToolError` with Graph's code and message.
     - **Live checks:** test events still follow CLAUDE.md (`[m365-mcp …]`, far future, free,
       no reminders). Only the user's own controlled address goes on the allowlist for the
       manual invite test, and only the user runs that test.
+    *Done in step 12 (2026-12-13):* the tool as in §3.7 (decisions and revisions marked
+    there). The merge is `convert.merge_attendees` (pure); `service.update_attendees`
+    resolves the allowlist, applies the guards and sends `{"attendees": …}` only. The PATCH
+    keeps the client's normal retries (network errors included) until the manual check
+    shows whether a repeated attendees-only PATCH sends a second email; the two
+    **UNVERIFIED** points above are still open, and the results go in `graph-notes.md`.
 13. **Smoke test + README finish.** `scripts/smoke.py`, run it live together, finish the README
     (including the note that the connector isn't bound by the allowlist).
 
@@ -698,7 +718,8 @@ I stop after each for your review.
 | 9 Create | `40b1ef1`, `536007b`, `80f0042` |
 | 10 Update | `6c5ffdf`, `bd9b76b`, `09c4a92` |
 | 11 Copy location | `e355e66`; follow-ups `a9f21c0`, `362e6ea` (attendees without the organizer, `EventDetail.organizer`, Graph retries: 4 attempts within a 45 s deadline) |
-| 12–13 | not started |
+| 12 Attendees | (this commit; manual invite check pending) |
+| 13 | not started |
 
 ## 5. Deferred (not phase 1)
 

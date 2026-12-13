@@ -6,16 +6,18 @@ user's zone (``Prefer: outlook.timezone``), so returned times are local.
 
 import uuid
 from datetime import date, datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import quote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from m365_mcp.graph import GraphClient, GraphError
 from m365_mcp.modules.calendar.convert import (
     all_day_range,
+    attendee_from_graph,
     detail_from_graph,
     location_from_graph,
     location_to_graph,
+    merge_attendees,
     other_attendees,
     recurrence_to_graph,
     render_body,
@@ -24,6 +26,8 @@ from m365_mcp.modules.calendar.convert import (
     timed_range,
 )
 from m365_mcp.modules.calendar.models import (
+    AttendeesResult,
+    AttendeeType,
     Category,
     CopyLocationResult,
     CreateResult,
@@ -36,7 +40,7 @@ from m365_mcp.modules.calendar.models import (
     UpdateScope,
     local_date_time,
 )
-from m365_mcp.modules.calendar.settings import CalendarSettings
+from m365_mcp.modules.calendar.settings import CalendarSettings, Invitee
 
 MAX_SEARCH_DAYS = 731  # two years, inclusive of a leap day
 PAGE_SIZE = 100  # calendarView defaults to 10; ~700 events/year here (graph-notes)
@@ -609,5 +613,131 @@ def copy_location(
         copied=True,
         location=copied,
         target=summary_from_graph(after),
+        warnings=warnings,
+    )
+
+
+# -- attendees ----------------------------------------------------------------------
+
+ATTENDEE_FIELDS = SUMMARY_FIELDS + ",isOrganizer"
+
+
+def resolve_invitees(
+    settings: CalendarSettings, add: list[str], remove: list[str]
+) -> tuple[list[Invitee], list[Invitee]]:
+    """Match every entry (an address or a name, case-insensitive) against the allowlist.
+
+    Refuses the whole call if any entry isn't on it, or if someone is both
+    added and removed, so nothing is written and nobody is emailed.
+    """
+    allowlist = settings.invitees
+    if not allowlist:
+        raise ServiceError(
+            "No one is on the invite allowlist ([[calendar.invitees]] in the user's "
+            "settings), so this tool can't invite or remove anyone. Nothing was changed."
+        )
+    by_key: dict[str, Invitee] = {}
+    for invitee in allowlist:
+        by_key[invitee.email.casefold()] = invitee
+        by_key[" ".join(invitee.name.split()).casefold()] = invitee
+
+    def resolve(entries: list[str]) -> list[Invitee]:
+        return [by_key[key] for entry in entries if (key := _key(entry)) in by_key]
+
+    entries = [entry for entry in add + remove if entry.strip()]
+    if unknown := [entry.strip() for entry in entries if _key(entry) not in by_key]:
+        raise ServiceError(
+            f"Not on the invite allowlist: {', '.join(unknown)}. Only these people can be "
+            f"invited or removed: {', '.join(i.name for i in allowlist)}. Nothing was changed."
+        )
+    to_add, to_remove = resolve(add), resolve(remove)
+    if not to_add and not to_remove:
+        raise ServiceError("Give at least one person in add or remove.")
+    if both := {i.email for i in to_add} & {i.email for i in to_remove}:
+        names = ", ".join(i.name for i in allowlist if i.email in both)
+        raise ServiceError(f"Both added and removed: {names}. Nothing was changed.")
+    return to_add, to_remove
+
+
+def _key(entry: str) -> str:
+    return " ".join(entry.split()).casefold()
+
+
+def update_attendees(
+    graph: GraphClient,
+    settings: CalendarSettings,
+    event_id: str,
+    *,
+    add: list[str],
+    remove: list[str],
+    attendee_type: AttendeeType = "required",
+) -> AttendeesResult:
+    """Invite or remove allowlisted people on a single event or series master (D7, D8).
+
+    The merge starts from the event's raw Graph ``attendees`` and keeps every
+    entry it doesn't change, the organizer's own included (the connector lists
+    the organizer as an attendee). The PATCH body holds only ``attendees``, so
+    Graph emails only the people who changed (plan Q2).
+    """
+    to_add, to_remove = resolve_invitees(settings, add, remove)
+    current = _get_raw_event(graph, event_id, ATTENDEE_FIELDS)
+    kind = current.get("type") or "singleInstance"
+    if kind in ("occurrence", "exception"):
+        raise ServiceError(
+            f"{current['id']!r} is one occurrence of a recurring series. Attendees can only "
+            "be changed for the whole series: call again with the series master id "
+            f"{current.get('seriesMasterId')!r}. Nothing was changed."
+        )
+    if not current.get("isOrganizer"):
+        raise ServiceError(
+            f"The user isn't the organizer of {current.get('subject')!r}, so they can't "
+            "invite or remove people. Nothing was changed."
+        )
+    organizer = (
+        ((current.get("organizer") or {}).get("emailAddress") or {}).get("address") or ""
+    ).casefold()
+    if organizer and (
+        mine := [i.name for i in to_add + to_remove if i.email.casefold() == organizer]
+    ):
+        raise ServiceError(
+            f"{', '.join(mine)} is the event's organizer (the user), who can't be invited "
+            "or removed. Nothing was changed."
+        )
+
+    merge = merge_attendees(current.get("attendees") or [], to_add, to_remove, attendee_type)
+    scope: Literal["event", "series"] = "series" if kind == "seriesMaster" else "event"
+    if not merge.changed:
+        return AttendeesResult(
+            scope=scope,
+            event=summary_from_graph(current),
+            attendees=[attendee_from_graph(a) for a in other_attendees(current)],
+            invited=[],
+            removed=[],
+            unchanged=merge.unchanged,
+            warnings=[
+                "Nothing needed changing, so the event was not updated and no one was emailed."
+            ],
+        )
+
+    patched = graph.patch(
+        f"/me/events/{quote(current['id'], safe='')}", {"attendees": merge.attendees}
+    )
+    after = _get_raw_event(graph, patched.get("id") or current["id"], ATTENDEE_FIELDS)
+    warnings: list[str] = []
+    final = {
+        (a.get("emailAddress") or {}).get("address", "").casefold()
+        for a in after.get("attendees") or []
+    }
+    if missing := [i.name for i in to_add if i.email.casefold() not in final]:
+        warnings.append(f"Not on the event when read back: {', '.join(missing)}.")
+    if stayed := [i.name for i in to_remove if i.email.casefold() in final]:
+        warnings.append(f"Still on the event when read back: {', '.join(stayed)}.")
+    return AttendeesResult(
+        scope=scope,
+        event=summary_from_graph(after),
+        attendees=[attendee_from_graph(a) for a in other_attendees(after)],
+        invited=merge.invited,
+        removed=merge.removed,
+        unchanged=merge.unchanged,
         warnings=warnings,
     )

@@ -476,3 +476,22 @@ class CopyLocationResult(BaseModel):
     location: Location = Field(description="The location copied from the source.")
     target: EventSummary = Field(description="The target event as it is now.")
     warnings: list[str]
+
+
+AttendeeType = Literal["required", "optional"]
+
+
+class AttendeesResult(BaseModel):
+    scope: Literal["event", "series"] = Field(
+        description="'event' (a single event) or 'series' (a recurring series' master)."
+    )
+    event: EventSummary = Field(description="The event as it is now.")
+    attendees: list[Attendee] = Field(
+        description="Everyone now invited, without the organizer, with their responses."
+    )
+    invited: list[str] = Field(description="People added now; each was emailed an invitation.")
+    removed: list[str] = Field(description="People removed now; each was emailed a cancellation.")
+    unchanged: list[str] = Field(
+        description="People asked for who needed no change (already invited, or not on the event)."
+    )
+    warnings: list[str]

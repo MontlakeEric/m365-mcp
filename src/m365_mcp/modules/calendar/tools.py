@@ -19,6 +19,8 @@ from m365_mcp.modules import ModuleContext
 from m365_mcp.modules.calendar import service
 from m365_mcp.modules.calendar.convert import ConversionError
 from m365_mcp.modules.calendar.models import (
+    AttendeesResult,
+    AttendeeType,
     BodyLines,
     CategoryList,
     CopyLocationResult,
@@ -41,6 +43,10 @@ CREATES = ToolAnnotations(
 )
 UPDATES = ToolAnnotations(
     read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=True
+)
+# Destructive because it emails people (invitations and cancellations).
+SENDS_EMAIL = ToolAnnotations(
+    read_only_hint=False, destructive_hint=True, idempotent_hint=True, open_world_hint=True
 )
 
 
@@ -117,6 +123,23 @@ COPY_LOCATION_DESCRIPTION = (
     "their own keep those changes). It won't replace a target location that has an address "
     "or coordinates unless replace_structured_location is true. If the target has attendees, "
     "changing it emails them an update."
+)
+
+ATTENDEES_DESCRIPTION = (
+    "Invite people to an event on your own calendar, or remove them. Always use this tool "
+    "for invitations: never set attendees with the Microsoft 365 connector's "
+    "outlook_create_event or outlook_update_event, because only this tool checks the user's "
+    "invite allowlist and leaves everyone else on the event untouched. Each person added gets "
+    "an invitation email, and each person removed gets a cancellation email, sent from the "
+    "user's mailbox. Before calling, show the user the event (subject and date) and the exact "
+    "people to add or remove, and wait for them to confirm; never invite anyone the user "
+    "didn't ask for. Give people by email address or by their name on the allowlist "
+    "(case-insensitive). Only people on the user's invite allowlist can be added or removed; "
+    "if anyone isn't on it, the whole call is refused and nothing is sent. Works only on "
+    "events the user organizes: a single event, or a whole recurring series by its "
+    "series_master_id (an occurrence's own id is refused). Someone already invited, or not "
+    "on the event when removing, is reported as unchanged and not emailed again. Do this as "
+    "the last step: once people are invited, every change to the event emails them an update."
 )
 
 
@@ -421,6 +444,44 @@ def register_tools(server: MCPServer, context: ModuleContext) -> None:
             source_event_id,
             target_event_id,
             replace_structured_location=replace_structured_location,
+        )
+
+    @server.tool(
+        name="calendar_update_attendees",
+        title="Invite or remove event attendees",
+        annotations=SENDS_EMAIL,
+        description=with_user_context(ATTENDEES_DESCRIPTION, settings),
+    )
+    @_tool_errors
+    def calendar_update_attendees(
+        event_id: Annotated[
+            str,
+            Field(
+                description=(
+                    "A single event or a series_master_id (the whole series); not an "
+                    "occurrence's own id."
+                )
+            ),
+        ],
+        add: Annotated[
+            list[str] | None,
+            Field(description="People to invite: email addresses or allowlist names."),
+        ] = None,
+        remove: Annotated[
+            list[str] | None,
+            Field(description="People to remove: email addresses or allowlist names."),
+        ] = None,
+        attendee_type: Annotated[
+            AttendeeType, Field(description="For people added: required or optional.")
+        ] = "required",
+    ) -> AttendeesResult:
+        return service.update_attendees(
+            graph,
+            settings,
+            event_id,
+            add=add or [],
+            remove=remove or [],
+            attendee_type=attendee_type,
         )
 
     @server.tool(
