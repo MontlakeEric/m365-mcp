@@ -8,7 +8,7 @@ alongside the Microsoft 365 connector and fill the gaps in it, not replace it.
 
 The design and the build order are in [docs/plan.md](docs/plan.md).
 
-> Status: early. Sign-in works (`login`, `whoami`, `logout`); the server has no tools yet.
+> Status: early. Sign-in works, and the server has one tool, `calendar_list_categories`.
 
 ## Requirements
 
@@ -82,4 +82,52 @@ uv run m365-mcp whoami
 
 ### 4. Add the server to the Claude desktop app
 
-To be written in step 5.
+The app starts the server itself. Point it at the venv's `m365-mcp.exe`
+directly rather than `uv run` (see "uv run vs. the venv's m365-mcp.exe" in
+[docs/plan.md](docs/plan.md)). Run `uv sync` in your terminal after pulling
+dependency changes.
+
+1. **Open the config file the app actually reads:** in the Claude desktop
+   app, **Settings** → **Developer** → **Edit Config**. It opens (creating it
+   if needed) `claude_desktop_config.json`. The docs give its location as
+   `%APPDATA%\Claude\`, but the Windows app is MSIX-packaged and may keep it
+   under `%LOCALAPPDATA%\Packages\Claude_…\LocalCache\Roaming\Claude\`
+   instead, so go by the file Edit Config opens.
+2. **Add the server** under `mcpServers`, using absolute paths:
+
+   ```json
+   {
+     "mcpServers": {
+       "m365": {
+         "command": "C:\\code\\m365-mcp\\.venv\\Scripts\\m365-mcp.exe",
+         "args": ["serve"],
+         "env": {
+           "M365_MCP_SETTINGS": "C:\\code\\m365-mcp\\settings.local.toml"
+         }
+       }
+     }
+   }
+   ```
+
+   If the file already has other keys or servers, add `"m365": {...}` inside
+   the existing `mcpServers` object instead of replacing the file.
+   `M365_MCP_SETTINGS` is required: the app doesn't start the server in the
+   project folder, so the current-directory fallback won't find the file.
+3. **Fully quit and reopen the app.** Closing the window isn't enough: quit
+   from the tray icon (or the app's menu) so the process exits.
+
+`serve` logs to stderr, which the app saves with its own MCP logs, and to
+`%USERPROFILE%\.m365-mcp\server.log` (rotated at 1 MB, 3 backups), which is
+the same wherever the app keeps its files. At startup it logs the exe it ran
+from, the settings file and how it was found, and the token cache:
+
+```text
+INFO m365_mcp: m365-mcp 0.1.0 starting: C:\code\m365-mcp\.venv\Scripts\m365-mcp (python ...)
+INFO m365_mcp: Settings file: C:\code\m365-mcp\settings.local.toml (from M365_MCP_SETTINGS)
+INFO m365_mcp: Token cache: C:\Users\you\.m365-mcp\token_cache.bin (found)
+INFO m365_mcp.server: Loaded module calendar
+INFO m365_mcp: Serving over stdio
+```
+
+The connector and this server work side by side. The connector isn't bound by
+this server's invite allowlist.

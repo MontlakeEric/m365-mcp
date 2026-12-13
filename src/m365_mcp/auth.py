@@ -15,7 +15,6 @@
 Tokens are never logged or put in error messages.
 """
 
-import importlib
 import logging
 from collections.abc import Iterable
 from pathlib import Path
@@ -24,6 +23,7 @@ from typing import Any
 import msal
 from msal_extensions import PersistedTokenCache, build_encrypted_persistence
 
+from m365_mcp.modules import UnknownModuleError, load_module
 from m365_mcp.settings import AuthSettings
 
 log = logging.getLogger(__name__)
@@ -55,10 +55,10 @@ def scopes_for_modules(modules: Iterable[str]) -> list[str]:
     lists: list[Iterable[str]] = [BASE_SCOPES]
     for name in modules:
         try:
-            module = importlib.import_module(f"m365_mcp.modules.{name}")
-        except ModuleNotFoundError:
-            raise AuthError(f"Unknown module {name!r} in modules.enabled.") from None
-        lists.append(getattr(module, "SCOPES", ()))
+            module = load_module(name)
+        except UnknownModuleError as exc:
+            raise AuthError(str(exc)) from None
+        lists.append(module.SCOPES)
     return merge_scopes(*lists)
 
 
@@ -103,17 +103,30 @@ class Authenticator:
     ) -> None:
         self.scopes = merge_scopes(scopes)
         self.interactive_timeout = interactive_timeout
-        if app is None:
-            if cache is None:
-                if cache_path is None:
-                    raise ValueError("pass cache or cache_path")
-                cache = open_token_cache(cache_path)
-            app = msal.PublicClientApplication(
-                auth.client_id,
-                authority=f"https://login.microsoftonline.com/{auth.tenant_id}",
-                token_cache=cache,
-            )
-        self._app = app
+        if app is None and cache is None:
+            if cache_path is None:
+                raise ValueError("pass cache or cache_path")
+            # Opened now, so a cache that can't be encrypted stops startup.
+            cache = open_token_cache(cache_path)
+        self._auth = auth
+        self._cache = cache
+        self._app_instance = app
+
+    @property
+    def _app(self) -> Any:
+        # Created on first use: MSAL fetches the tenant's OpenID configuration
+        # when the app is created, and the server shouldn't need the network
+        # (or wait for it) just to start.
+        if self._app_instance is None:
+            try:
+                self._app_instance = msal.PublicClientApplication(
+                    self._auth.client_id,
+                    authority=f"https://login.microsoftonline.com/{self._auth.tenant_id}",
+                    token_cache=self._cache,
+                )
+            except Exception as exc:  # MSAL raises ValueError or requests errors here
+                raise AuthError(f"Can't reach Microsoft Entra to sign in: {exc}") from exc
+        return self._app_instance
 
     # -- accounts ---------------------------------------------------------
 

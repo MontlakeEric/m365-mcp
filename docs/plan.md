@@ -502,6 +502,11 @@ come back as `ToolError` with Graph's code and message.
    - it started from `.venv`;
    - settings came from `M365_MCP_SETTINGS`, not the current directory;
    - it found the token cache under `%USERPROFILE%\.m365-mcp\`.
+   *Done in step 5:* the config file is found with the app's Settings → Developer → Edit Config,
+   because Anthropic's docs give only `%APPDATA%\Claude\` and don't cover the MSIX package.
+   `serve` also logs to `%USERPROFILE%\.m365-mcp\server.log`, so the check doesn't depend on
+   where the packaged app keeps its own MCP logs. The MSAL app is created on first token use
+   (creating it fetches the tenant's OpenID configuration), so startup needs no network.
 6. **Graph spike (no product code).** A throwaway script against a test event with no attendees,
    to confirm: all-day → timed PATCH; IANA zones accepted or not; map pin from copied location
    and from typed address/coordinates; calendarView paging. Results go in `docs/graph-notes.md`.

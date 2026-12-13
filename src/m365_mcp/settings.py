@@ -104,6 +104,13 @@ def find_settings_file(cwd: Path | None = None) -> Path:
     return (cwd or Path.cwd()) / DEFAULT_SETTINGS_FILE
 
 
+def settings_file_source() -> str:
+    """How :func:`find_settings_file` chose the file, for the startup log."""
+    if os.environ.get(SETTINGS_ENV_VAR):
+        return f"from {SETTINGS_ENV_VAR}"
+    return "from the current directory (M365_MCP_SETTINGS is not set)"
+
+
 def load_settings(path: Path | None = None) -> Settings:
     """Read and validate the settings file. Raises SettingsError with a readable message."""
     path = path or find_settings_file()

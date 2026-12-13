@@ -327,3 +327,27 @@ def test_cli_reports_settings_errors(
         cli.main(["whoami"])
     assert exit_info.value.code == 1
     assert "Settings file not found" in capsys.readouterr().err
+
+
+def test_msal_app_is_created_on_first_use(monkeypatch: pytest.MonkeyPatch) -> None:
+    created: list[str] = []
+
+    def fake_app(client_id: str, **kwargs: Any) -> FakeApp:
+        created.append(kwargs["authority"])
+        return FakeApp()
+
+    monkeypatch.setattr("m365_mcp.auth.msal.PublicClientApplication", fake_app)
+    auth = Authenticator(AUTH, BASE_SCOPES, cache=msal.TokenCache())
+    assert created == []  # no network at startup
+    assert auth.accounts() == []
+    assert created == ["https://login.microsoftonline.com/contoso.example"]
+
+
+def test_unreachable_authority_is_an_auth_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(*args: Any, **kwargs: Any) -> None:
+        raise ValueError("Unable to get authority configuration")
+
+    monkeypatch.setattr("m365_mcp.auth.msal.PublicClientApplication", broken)
+    auth = Authenticator(AUTH, BASE_SCOPES, cache=msal.TokenCache())
+    with pytest.raises(AuthError, match="Can't reach Microsoft Entra"):
+        auth.token()
