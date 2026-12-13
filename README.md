@@ -9,7 +9,8 @@ alongside the Microsoft 365 connector and fill the gaps in it, not replace it.
 The design and the build order are in [docs/plan.md](docs/plan.md).
 
 > Status: phase 1 in progress. Tools so far: `calendar_list_categories`,
-> `calendar_search_events`, `calendar_get_event`, `calendar_create_event`.
+> `calendar_search_events`, `calendar_get_event`, `calendar_create_event`,
+> `calendar_update_event`.
 
 ## Requirements
 
@@ -140,7 +141,8 @@ INFO m365_mcp: Serving over stdio
 
 This server is meant to sit next to the Microsoft 365 connector, and their
 calendar tools overlap: `calendar_create_event` and the connector's
-`outlook_create_event` both create events, for example. Event ids are shared,
+`outlook_create_event` both create events, and `calendar_update_event` and
+`outlook_update_event` both change them. Event ids are shared,
 so either can read or delete what the other made.
 
 - **Chats choose tools by name first.** In claude.ai, a chat starts with only

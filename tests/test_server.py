@@ -60,10 +60,12 @@ async def test_calendar_tools_and_instructions(settings: Settings, graph: GraphC
         "calendar_get_event",
         "calendar_list_categories",
         "calendar_search_events",
+        "calendar_update_event",
     ]
     for tool in tools:
         assert tool.annotations is not None
-        assert tool.annotations.read_only_hint is (tool.name != "calendar_create_event")
+        writes = tool.name in {"calendar_create_event", "calendar_update_event"}
+        assert tool.annotations.read_only_hint is not writes
     assert "exact category names" in (by_name["calendar_list_categories"].description or "")
     assert instructions is not None
     assert instructions.startswith(BASE_INSTRUCTIONS)

@@ -134,3 +134,30 @@ settings, name + address location, `body_lines` body):
 - `outlook_delete_event` deleted it, after which `calendar_search_events`
   no longer found it and `calendar_get_event` returned the "No event with
   id" message.
+
+## Occurrences, exceptions and series edits (D7 revised, step 10, 2026-12-13)
+
+Checked with `calendar_update_event` on a test series (`[m365-mcp step10]
+series`, weekly on Wednesdays from 2027-01-20, 4 occurrences, free, no
+reminder, no attendees), each result confirmed with `calendar_search_events`:
+
+- **PATCH on an occurrence id** (moved 27 Jan 09:00 to 28 Jan 10:00 and set
+  `showAs: tentative`): only that one became `type: exception` with the new
+  values; the other three occurrences and the master were unchanged. **Its
+  id did not change** when it became an exception: the PATCH response, the
+  read-back and calendarView all gave the id it had as an occurrence.
+- **Connector `outlook_delete_event` on another occurrence id** (3 Feb): only
+  that occurrence disappeared from calendarView; the master (recurrence still
+  `numbered`, 4) and the other occurrences, exception included, remained.
+- **PATCH on the series master's time, same date** (09:00 → 08:00): every
+  occurrence moved to 08:00, **and the series was reset**: the exception went
+  back to an ordinary occurrence on 27 Jan with the series' values (free, not
+  tentative), and the deleted 3 Feb occurrence came back. All four
+  occurrences kept their earlier ids. Exchange does this to all one-off
+  changes when a series' time changes; `calendar_update_event` warns in its
+  description and result. Whether other master edits (show-as, location,
+  categories) also reset exceptions is **UNVERIFIED**.
+- **Connector `outlook_delete_event` on the master id** removed the whole
+  series: nothing titled `[m365-mcp` was left in calendarView for two years
+  from today, and `calendar_get_event` on the master id returned "No event
+  with id".

@@ -14,6 +14,7 @@ from m365_mcp.graph import GraphClient, GraphError
 from m365_mcp.modules.calendar.convert import (
     all_day_range,
     detail_from_graph,
+    location_from_graph,
     location_to_graph,
     recurrence_to_graph,
     render_body,
@@ -26,7 +27,10 @@ from m365_mcp.modules.calendar.models import (
     EventDetail,
     EventSummary,
     EventTimeOut,
+    EventUpdate,
     NewEvent,
+    UpdateResult,
+    UpdateScope,
     local_date_time,
 )
 from m365_mcp.modules.calendar.settings import CalendarSettings
@@ -326,3 +330,174 @@ def _instant(value: EventTimeOut) -> datetime | None:
         return datetime.fromisoformat(value.date_time).replace(tzinfo=ZoneInfo(value.time_zone))
     except (ValueError, ZoneInfoNotFoundError):
         return None
+
+
+# -- update -------------------------------------------------------------------------
+
+_SCOPES: dict[str, UpdateScope] = {
+    "singleInstance": "event",
+    "occurrence": "occurrence",
+    "exception": "occurrence",
+    "seriesMaster": "series",
+}
+
+
+def update_event(
+    graph: GraphClient, settings: CalendarSettings, event_id: str, update: EventUpdate
+) -> UpdateResult:
+    """PATCH the fields ``update`` gives, after reading the event (D7 revised).
+
+    An occurrence or exception id changes only that occurrence (Graph makes it
+    an exception); a series master id changes the whole series.
+    """
+    current = _get_raw_event(graph, event_id, DETAIL_FIELDS)
+    scope = _SCOPES.get(current.get("type") or "", "event")
+    warnings: list[str] = []
+    patch: dict[str, Any] = {}
+    changed: list[str] = []
+
+    if update.subject is not None:
+        patch["subject"] = update.subject
+        changed.append("subject")
+
+    if update.changes_time:
+        if scope == "series":
+            _refuse_series_date_change(current, settings, update)
+            # Seen live (docs/graph-notes.md): Exchange drops the series' exceptions
+            # and brings back deleted occurrences when the master's time changes.
+            warnings.append(
+                "Changing the whole series' time reset every occurrence that had been moved, "
+                "changed or deleted on its own: they are back on the series' schedule with "
+                "the series' values."
+            )
+        patch |= _time_patch(settings, update)
+        changed.append("time")
+
+    if update.location is not None:
+        new_location = location_to_graph(update.location)
+        existing = location_from_graph(current.get("location"))
+        new_structured = "address" in new_location or "coordinates" in new_location
+        if (
+            existing is not None
+            and existing.is_structured
+            and not new_structured
+            and not update.replace_structured_location
+        ):
+            raise ServiceError(
+                f"The event's location {existing.display_name!r} has an address or "
+                f"coordinates, and {new_location['displayName']!r} has only a name, so it "
+                "would replace them. Give the full street address, or pass "
+                "replace_structured_location: true if the user wants plain text."
+            )
+        patch["location"] = new_location
+        changed.append("location")
+
+    if (categories := _category_patch(graph, current, update, warnings)) is not None:
+        patch["categories"] = categories
+        changed.append("categories")
+
+    if update.reminder_off:
+        patch["isReminderOn"] = False
+        changed.append("reminder")
+    elif update.reminder_minutes is not None:
+        patch |= {"isReminderOn": True, "reminderMinutesBeforeStart": update.reminder_minutes}
+        changed.append("reminder")
+
+    if update.show_as is not None:
+        patch["showAs"] = update.show_as
+        changed.append("show_as")
+
+    if update.body_lines is not None:
+        patch["body"] = {
+            "contentType": "HTML",
+            "content": render_body(update.body_lines, settings.body),
+        }
+        changed.append("body")
+
+    if not patch:
+        warnings.append("Nothing needed changing, so the event was not updated.")
+        return UpdateResult(
+            scope=scope, changed=[], event=detail_from_graph(current), warnings=warnings
+        )
+
+    patched = graph.patch(f"/me/events/{quote(current['id'], safe='')}", patch)
+    attendees = current.get("attendees") or []
+    if attendees and current.get("isOrganizer"):
+        warnings.append(
+            f"The event has {len(attendees)} attendee(s); Outlook emailed them an update."
+        )
+    # Read it back so times come in the user's zone, like every other tool.
+    detail = get_event(graph, patched.get("id") or current["id"])
+    return UpdateResult(scope=scope, changed=changed, event=detail, warnings=warnings)
+
+
+def _time_patch(settings: CalendarSettings, update: EventUpdate) -> dict[str, Any]:
+    """``isAllDay``, ``start`` and ``end`` together, always (docs/graph-notes.md)."""
+    if update.start_date is not None:
+        start, end = all_day_range(
+            update.start_date, update.end_date or update.start_date, settings.time_zone
+        )
+        return {"isAllDay": True, "start": start, "end": end}
+    assert update.start is not None and update.end is not None  # EventUpdate guarantees it
+    start, end = timed_range(update.start, update.end, settings.time_zone)
+    return {"isAllDay": False, "start": start, "end": end}
+
+
+def _refuse_series_date_change(
+    current: dict[str, Any], settings: CalendarSettings, update: EventUpdate
+) -> None:
+    """A series can change its time of day, not its dates (that would change the pattern)."""
+    first = summary_from_graph(current).start.date_time[:10]
+    if update.start_date is not None:
+        new_first = update.start_date.isoformat()
+    else:
+        assert update.start is not None
+        zone = ZoneInfo(update.start.time_zone or settings.time_zone)
+        local = local_date_time(update.start.date_time).replace(tzinfo=zone)
+        # The event was read in the user's zone, so compare dates there.
+        new_first = local.astimezone(ZoneInfo(settings.time_zone)).date().isoformat()
+    if new_first != first:
+        raise ServiceError(
+            f"{current['id']!r} is a whole recurring series, which starts on {first}. Its "
+            "time of day can change, but not its dates, since that would change the "
+            "recurrence pattern, which this server can't edit. To move one occurrence, use "
+            "that occurrence's own id; keep the start on "
+            f"{first} to change the time of the whole series."
+        )
+
+
+def _category_patch(
+    graph: GraphClient, current: dict[str, Any], update: EventUpdate, warnings: list[str]
+) -> list[str] | None:
+    """The new category list, or None if it doesn't change. Adds warnings for Claude."""
+    existing: list[str] = list(current.get("categories") or [])
+    if update.categories is not None:
+        names, requested = update.categories, update.categories
+    elif update.add_categories is not None or update.remove_categories is not None:
+        remove = {name.strip().casefold() for name in update.remove_categories or []}
+        present = {name.casefold() for name in existing}
+        if missing := [
+            name
+            for name in update.remove_categories or []
+            if name.strip() and name.strip().casefold() not in present
+        ]:
+            warnings.append(
+                "Not on the event, so not removed: " + ", ".join(repr(n) for n in missing) + "."
+            )
+        requested = update.add_categories or []
+        names = [name for name in existing if name.casefold() not in remove] + list(requested)
+    else:
+        return None
+
+    if not requested:  # only removing: no names to look up
+        categories, unknown = names, []
+    else:
+        categories, unknown = check_categories(graph, names)
+    asked = {name.strip().casefold() for name in requested}
+    if unknown := [name for name in unknown if name.casefold() in asked]:
+        warnings.append(
+            "Not in your Outlook category list, so shown without a color: "
+            + ", ".join(repr(name) for name in unknown)
+            + ". Use calendar_list_categories for the exact names."
+        )
+    return None if categories == existing else categories

@@ -231,6 +231,105 @@ class NewEvent(_Input):
         return self
 
 
+class EventUpdate(_Input):
+    """Everything calendar_update_event takes; None (or False) means unchanged.
+
+    Times change as a whole: timed events take both ``start`` and ``end``,
+    all-day ones ``start_date`` (and optionally ``end_date``). Graph needs
+    ``isAllDay``, ``start`` and ``end`` in one PATCH whenever any of them
+    changes (docs/graph-notes.md), so a lone end or a lone ``is_all_day``
+    is refused here rather than by Graph.
+    """
+
+    subject: str | None = None
+    start: EventTime | None = None
+    end: EventTime | None = None
+    is_all_day: bool | None = None
+    start_date: date | None = None
+    end_date: date | None = None
+    location: LocationInput | None = None
+    replace_structured_location: bool = False
+    categories: list[str] | None = None
+    add_categories: list[str] | None = None
+    remove_categories: list[str] | None = None
+    reminder_minutes: int | None = Field(default=None, ge=0, le=40320)
+    reminder_off: bool = False
+    show_as: ShowAsInput | None = None
+    body_lines: list[str] | None = None
+
+    @field_validator("subject")
+    @classmethod
+    def _subject(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = " ".join(value.split())
+        if not value:
+            raise ValueError("subject is empty")
+        return value
+
+    @model_validator(mode="after")
+    def _consistent(self) -> Self:
+        timed = self.start is not None or self.end is not None
+        dated = self.start_date is not None or self.end_date is not None
+        if timed and dated:
+            raise ValueError(
+                "give start and end (timed) or start_date and end_date (all-day), not both"
+            )
+        if timed:
+            if self.is_all_day:
+                raise ValueError(
+                    "an all-day event takes start_date and end_date, not start and end"
+                )
+            if self.start is None or self.end is None:
+                raise ValueError("to change the time, give both start and end")
+        elif dated:
+            if self.is_all_day is False:
+                raise ValueError(
+                    "start_date and end_date are for all-day events; give start and end times"
+                )
+            if self.start_date is None:
+                raise ValueError("to change an all-day event's dates, give start_date")
+        elif self.is_all_day is not None:
+            raise ValueError(
+                "to make an event all-day give start_date (and end_date); to make it timed "
+                "give start and end"
+            )
+        if self.categories is not None and (
+            self.add_categories is not None or self.remove_categories is not None
+        ):
+            raise ValueError(
+                "categories replaces the list; use it or add_categories/remove_categories, not both"
+            )
+        if self.reminder_off and self.reminder_minutes is not None:
+            raise ValueError("give reminder_minutes or reminder_off, not both")
+        if self.replace_structured_location and self.location is None:
+            raise ValueError("replace_structured_location needs a new location")
+        if not self.changes_anything:
+            raise ValueError("nothing to change: give at least one field to update")
+        return self
+
+    @property
+    def changes_time(self) -> bool:
+        return self.start is not None or self.start_date is not None
+
+    @property
+    def changes_anything(self) -> bool:
+        return self.changes_time or any(
+            value is not None and value is not False
+            for value in (
+                self.subject,
+                self.location,
+                self.categories,
+                self.add_categories,
+                self.remove_categories,
+                self.reminder_minutes,
+                self.reminder_off,
+                self.show_as,
+                self.body_lines,
+            )
+        )
+
+
 # -- outputs ---------------------------------------------------------------------
 
 
@@ -327,4 +426,21 @@ class CreateResult(BaseModel):
         description="False if an event with the same subject and start already existed."
     )
     event: EventDetail = Field(description="The new event, or the existing one if not created.")
+    warnings: list[str]
+
+
+UpdateScope = Literal["event", "occurrence", "series"]
+
+
+class UpdateResult(BaseModel):
+    scope: UpdateScope = Field(
+        description=(
+            "What was changed: 'event' (a single event), 'occurrence' (only this occurrence of "
+            "a series; the rest are unchanged) or 'series' (every occurrence)."
+        )
+    )
+    changed: list[str] = Field(
+        description="The fields that were sent to Outlook; empty if nothing needed changing."
+    )
+    event: EventDetail = Field(description="The event as it is now.")
     warnings: list[str]
