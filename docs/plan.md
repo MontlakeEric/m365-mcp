@@ -1,7 +1,7 @@
 # m365-mcp: phase 1 plan
 
-Status (2026-12-13): steps 1–11 done (step 11 awaiting review); next is step 12
-(`calendar_update_attendees`). See "Progress" at the end of §4. Revisions since the plan was
+Status (2026-12-13): steps 1–11 done and pushed; next is step 12
+(`calendar_update_attendees`; see the notes under step 12 in §4). See "Progress" at the end of §4. Revisions since the plan was
 approved are marked in place (D7 revised, §0.15–§0.17, step 6, 10 and 11 results).
 Sources were checked on 2026-12-12 against learn.microsoft.com (Graph v1.0), the MSAL Python
 docs and PyPI, and the MCP Python SDK docs and spec. Anything the docs do not settle is marked
@@ -652,6 +652,31 @@ come back as `ToolError` with Graph's code and message.
     series master id, per D7). Unit tests for every merge case. *You:* put an address you control on the allowlist and
     check by hand that the invite, a second add (no duplicate email to the first person), and a
     removal behave as expected. Results go in `docs/graph-notes.md`.
+    *Notes for step 12, from steps 10–11 (2026-12-13):*
+    - **Merge on the raw Graph list, not the model.** `attendees` and `attendee_count` in
+      every output now leave out the organizer (`convert.other_attendees`), and the
+      connector's `outlook_create_event` lists the organizer as an attendee. The merge must
+      start from the event's raw `attendees` JSON and keep every entry it doesn't add or
+      remove, the organizer's included, or the PATCH would drop it. Refusing to add or
+      remove the organizer's own address is reasonable; decide and test it.
+    - **Already in place:** `[[calendar.invitees]]` is parsed and checked for duplicates
+      (`modules/calendar/settings.py`, `Invitee`); search and get select `organizer` and
+      `isOrganizer`; `EventDetail.organizer` shows who organized an event; the
+      create/update/copy descriptions already point to `calendar_update_attendees`.
+    - **Description:** like create/update/copy (§0.15–§0.17, Q8): prefer it over the
+      connector's attendee fields, confirm recipients with the user first, and append the time
+      zone and conventions with `with_user_context`. Annotations: destructive (sends email).
+    - **Retries resend the PATCH.** `graph.py` retries PATCH on 429/503/504 and network errors
+      (4 attempts within 45 s). Repeating an attendees-only PATCH with the same full list
+      should send no second email, since nothing changed between them: **UNVERIFIED**, so
+      watch for duplicate emails in the manual check, or don't retry this PATCH on network
+      errors.
+    - **Series masters:** whether changing a master's attendees touches its exceptions (they
+      can hold their own attendee lists) is **UNVERIFIED**. Check it in the manual test with a
+      series that has a moved occurrence, the same way step 10 checked time changes.
+    - **Live checks:** test events still follow CLAUDE.md (`[m365-mcp …]`, far future, free,
+      no reminders). Only the user's own controlled address goes on the allowlist for the
+      manual invite test, and only the user runs that test.
 13. **Smoke test + README finish.** `scripts/smoke.py`, run it live together, finish the README
     (including the note that the connector isn't bound by the allowlist).
 
@@ -672,7 +697,7 @@ I stop after each for your review.
 | 8 Search + get | `19ceeae`, `c01d355` |
 | 9 Create | `40b1ef1`, `536007b`, `80f0042` |
 | 10 Update | `6c5ffdf`, `bd9b76b`, `09c4a92` |
-| 11 Copy location | `e355e66`, `a9f21c0`; retry deadline and organizer field in the next commit (awaiting review) |
+| 11 Copy location | `e355e66`; follow-ups `a9f21c0`, `362e6ea` (attendees without the organizer, `EventDetail.organizer`, Graph retries: 4 attempts within a 45 s deadline) |
 | 12–13 | not started |
 
 ## 5. Deferred (not phase 1)

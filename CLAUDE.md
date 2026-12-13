@@ -69,7 +69,8 @@ open.
 ## Code layout
 
 `src/m365_mcp/`: `settings.py`, `auth.py` (MSAL, DPAPI cache, app created on
-first use), `graph.py` (`GraphClient`, `with_time_zone`), `server.py`
+first use), `graph.py` (`GraphClient`, `with_time_zone`; up to 4 attempts
+within a 45 s per-call deadline, retries logged without URLs), `server.py`
 (module loader). Each module is a package under `modules/` with `SCOPES`,
 `instructions(context)` and `register(server, context)`. Calendar:
 `models.py` (inputs validate themselves), `convert.py` (pure model ↔ Graph
