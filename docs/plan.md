@@ -1,7 +1,7 @@
 # m365-mcp: phase 1 plan
 
-Status (2026-12-13): steps 1–12 done (step 12's manual invite check passed; results in
-`docs/graph-notes.md`); next is step 13. See "Progress" at the end of §4. Revisions since the plan was
+Status (2026-12-13): steps 1–12 done; step 13 (smoke test + README) is committed and
+waits for your live smoke run. See "Progress" at the end of §4. Revisions since the plan was
 approved are marked in place (D7 revised, §0.15–§0.17, step 6, 10 and 11 results).
 Sources were checked on 2026-12-12 against learn.microsoft.com (Graph v1.0), the MSAL Python
 docs and PyPI, and the MCP Python SDK docs and spec. Anything the docs do not settle is marked
@@ -707,6 +707,18 @@ come back as `ToolError` with Graph's code and message.
     `exceptionOccurrences`).
 13. **Smoke test + README finish.** `scripts/smoke.py`, run it live together, finish the README
     (including the note that the connector isn't bound by the allowlist).
+    *Done (2026-12-13):* `smoke.py` calls the real tools in-process through `mcp.Client`.
+    Events are `[m365-mcp smoke] …` in March 2027 (free, no reminder, no attendees); it
+    never calls `calendar_update_attendees`. Checks: create (defaults, structured location,
+    body, duplicate refusal), all-day → timed, copy_location from a smoke-created source
+    (and a repeat that writes nothing), one occurrence of a series, and the series
+    time-change guard with and without `reset_exceptions`. It reads back every change,
+    deletes only the ids it created (Graph `DELETE`, since the server has no delete
+    tool), confirms each reads back as deleted and none are left, and prints PASS/FAIL
+    and counts only. A preflight refuses to start if smoke events already exist;
+    `smoke.py cleanup` removes leftovers. It sets logging to WARNING before the server is
+    built, so no request lines are printed. The README is rewritten for setting up from
+    scratch. *You:* run it live and send the output.
 
 Each step lands with `pytest`, `ruff check`, `ruff format --check` and `deptry .` all passing;
 I stop after each for your review.
@@ -726,8 +738,8 @@ I stop after each for your review.
 | 9 Create | `40b1ef1`, `536007b`, `80f0042` |
 | 10 Update | `6c5ffdf`, `bd9b76b`, `09c4a92` |
 | 11 Copy location | `e355e66`; follow-ups `a9f21c0`, `362e6ea` (attendees without the organizer, `EventDetail.organizer`, Graph retries: 4 attempts within a 45 s deadline) |
-| 12 Attendees | `2aed7d2`; follow-up (this commit: results, per-exception email warning) |
-| 13 | not started |
+| 12 Attendees | `2aed7d2`, `35bfc8c` (manual invite check, per-exception email warning) |
+| 13 Smoke + README | (this commit; live smoke run pending) |
 
 ## 5. Deferred (not phase 1)
 
