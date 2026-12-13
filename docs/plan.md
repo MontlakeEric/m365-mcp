@@ -81,9 +81,9 @@ Things that were missing:
     (case-insensitive), correct the case, and return a warning for unknown names rather than
     failing.
 12. **Your conventions need a path to Claude.** Defaults (time zone, category, reminder) are applied
-    server-side. Free-text guidance (buffer rules, location text style) goes into the server's MCP
-    `instructions`, built from `settings.local.toml`, so it reaches Claude without being in the
-    code. Body format is server-rendered (D4). Titles are Claude's.
+    server-side. Free-text guidance (buffer rules, how to give locations) goes into the server's
+    MCP `instructions` and the descriptions of the tools that write events (§0.15), built from
+    `settings.local.toml`, so it reaches Claude without being in the code. Body format is server-rendered (D4). Titles are Claude's.
 13. **Non-default calendars.** Phase 1 uses your default calendar only. A `calendar_id` parameter
     can come later.
 14. **The allowlist only governs this server.** The connector's `outlook_create_event` and
@@ -97,6 +97,17 @@ Things that were missing:
     and never saw the conventions. So anything Claude must follow when creating or changing
     events goes in the description of the tools that do it, built at registration from local
     settings (see Q8). The instructions stay, for clients that pass them on.
+16. **Chats pick tools by name before reading descriptions (found 2026-12-13).** In claude.ai,
+    tools start deferred: a chat sees only tool names and loads a description when it looks a
+    tool up. Given `calendar_create_event` and the connector's `outlook_create_event`, the first
+    test chat looked up the connector's tool and never saw ours. Once a chat loaded ours, it
+    followed the preference and conventions in the description. So the description can't win
+    the choice on its own; the README tells you to set a standing preference in the client
+    (use this server's `calendar_*` tools for your calendar, the connector for mail and
+    deletes). Tool names stay as they are.
+17. **Loaded descriptions are cached per chat (found 2026-12-13).** After the server restarts
+    with a changed description or changed conventions, an existing chat keeps the version it
+    already loaded; only new chats get the change.
 
 ---
 
@@ -189,8 +200,9 @@ time_zone = "America/Los_Angeles"
 default_categories = ["My Schedule"]
 default_reminder_minutes = 5
 conventions = """
-Free text added to the server instructions Claude sees: travel-buffer rules,
-location text style, and so on.
+Free text for Claude, added to the server instructions and the event-writing tools'
+descriptions: travel-buffer rules, how to give locations (name + full street address, never
+the address in the name), and so on.
 """
 
 [calendar.body]

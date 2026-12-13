@@ -26,10 +26,11 @@ time_zone = "America/Los_Angeles"
 default_categories = ["My Schedule"]
 # Applied when Claude creates an event without choosing a reminder.
 default_reminder_minutes = 5
-# Free-text guidance for Claude, added to the instructions the server sends it.
+# Free-text guidance for Claude. It's added to the server instructions and to
+# the descriptions of the tools that create and change events.
 conventions = """
 Fold travel time into the event: a 9-11 class becomes an 8:30-11:30 event.
-When a location has no map pin, write it as: Name (street, City, ST  ZIP).
+For locations, give the place name and its full street address; never put the address in the name.
 """
 
 [calendar.body]

@@ -135,5 +135,28 @@ INFO m365_mcp.server: Loaded module calendar
 INFO m365_mcp: Serving over stdio
 ```
 
-The connector and this server work side by side. The connector isn't bound by
-this server's invite allowlist.
+## Running alongside the Microsoft 365 connector
+
+This server is meant to sit next to the Microsoft 365 connector, and their
+calendar tools overlap: `calendar_create_event` and the connector's
+`outlook_create_event` both create events, for example. Event ids are shared,
+so either can read or delete what the other made.
+
+- **Chats choose tools by name first.** In claude.ai, a chat starts with only
+  tool names and loads a tool's description when it decides to use it. So the
+  "prefer this tool" note and your conventions in this server's descriptions
+  only help once the chat has picked this server's tool. Set a standing
+  preference in the client, for example in your claude.ai preferences: *"For
+  my calendar, use the m365 server's calendar_\* tools; use the Microsoft 365
+  connector for email and for deleting events."*
+- **Description changes reach new chats only.** A chat keeps the tool
+  descriptions it has already loaded, so after you change `conventions` in
+  `settings.local.toml` (or update this server) and restart the app, start a
+  new chat to see the change.
+- **The invite allowlist only binds this server.** The connector's create and
+  update tools can still add any attendee. `calendar_update_attendees` tells
+  Claude to use it for every invitation, but the connector itself doesn't
+  enforce your allowlist.
+- Your conventions also go into the server instructions, for clients that pass
+  those on (the desktop app didn't pass them to claude.ai chats in December
+  2026).
