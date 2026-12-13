@@ -35,9 +35,9 @@ changes, send all three together. A failed PATCH leaves the event unchanged.
 **Consequence:** the planned IANA → Windows mapping (via `supportedTimeZones`)
 isn't needed for Graph to accept times. `convert.py` can send the IANA name
 from settings or the tool input as-is, and the client can send
-`Prefer: outlook.timezone` with the settings' IANA zone. Pending: confirm
-Outlook shows the IANA-zone test event at 09:00 like the others (see the
-Outlook checks below).
+`Prefer: outlook.timezone` with the settings' IANA zone. Outlook on the web
+shows the IANA-zone test event at 09:00–10:00, alongside the one created with
+the Windows name.
 
 ## Locations and map pins (plan §0.4)
 
@@ -63,7 +63,8 @@ a different Outlook client.)
 - **Resolved source (copy 2):** POSTing the source's `location` object as-is
   gives a `location` identical in every field, `locationUri` included. In
   `locations`, the only difference is that the copy has no `addedBy` key
-  (the source has `addedBy: ""`).
+  (the source has `addedBy: ""`). **Outlook shows the copy with the same card
+  as the source** (address, Directions).
 - **Older `localBusiness`/`bing` source (copy 1):** stored unchanged too,
   `locationType` and `uniqueIdType` included, although the docs call
   `locationType` read-only. Its source was most likely a typed name from an
@@ -74,17 +75,18 @@ a different Outlook client.)
 | Sent | Stored | Outlook on the web card |
 |---|---|---|
 | Name + full address + coordinates | `default`/`private`, `locationUri: ""`, address and coordinates as sent | Full place card: name, address as a link, Directions |
-| Name + full address, no coordinates | `default`/`private`, `locationUri: ""`, address as sent, `coordinates: {}` | **Pending your check** |
+| Name + full address, no coordinates | `default`/`private`, `locationUri: ""`, address as sent, `coordinates: {}` | Full place card: address and Directions (only the chip's initials avatar is missing) |
 
 Graph does not geocode: an address sent without coordinates stays without
 coordinates.
 
-### Outlook checks (pending)
+### Design consequence
 
-- `location copied 2`: does its card match the source's (address, Directions)?
-- `location address only`: does it show the address and Directions without
-  coordinates?
-- `IANA zone`: does it show at 09:00–10:00, like `all-day A`?
+- **Main path:** a typed name + full address. Coordinates are optional; they
+  change nothing visible.
+- **Reuse:** `calendar_copy_location` copies the whole object from an event
+  Outlook resolved.
+- No geocoding in phase 1.
 
 ## calendarView paging
 

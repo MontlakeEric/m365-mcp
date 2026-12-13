@@ -38,15 +38,15 @@ Things that needed a change:
    redirected into the app's private copy, and a `login` from your terminal would write a cache the
    server never sees. Hence D2. The README tells you to find the desktop config through the app's
    *Settings → Desktop app → Extensions → Edit config* rather than a documented path (see step 5).
-4. **"Set a location from an address" can't produce a pin by itself.** Graph does not geocode.
-   It stores whatever `address` and `coordinates` you send. `location.uniqueId` and `uniqueIdType`
-   are documented as "for internal use only", and `locationType` is read-only (REST-created
-   events get `default`). So:
-   - `copy_location` copies the whole location object, including `uniqueId`/`uniqueIdType`. Whether
-     Outlook then shows the pin is **UNVERIFIED** (spike).
-   - Whether a typed address + coordinates shows a map pin is **UNVERIFIED** (spike). If it
-     doesn't, the phase 1 answer for pins is "copy from an event you resolved in Outlook once", and
-     geocoding (Azure Maps, needs a key) becomes a later, optional feature.
+4. **Locations: name + full address is enough (confirmed in step 6).** Graph does not geocode;
+   it stores whatever `address` and `coordinates` you send. In Outlook on the web, a typed name +
+   full address shows the full place card (address link, Directions) **with or without
+   coordinates**. So:
+   - **Main path:** `LocationInput` with `display_name` and a full `address`; `coordinates` stay
+     optional.
+   - **Reuse:** `copy_location` copies the whole location object from an event Outlook resolved
+     (Bing `locationUri`, address, coordinates); the copy shows the same card.
+   - Geocoding (Azure Maps, needs a key) stays out of phase 1.
 5. **The all-day → timed PATCH rule isn't in the docs.** The event resource only says that when
    `isAllDay` is true, start and end must be midnight in the same time zone. Nothing documents
    what a PATCH with `isAllDay: false` plus new times does. Your real-world finding is the best
@@ -62,12 +62,12 @@ Things that were missing:
    `calendar_update_event` and `calendar_update_attendees` accept single events and series masters,
    and refuse occurrence/exception ids with an error that gives the series master id. The docs say
    `range.startDate` must equal the event's start date; the server fills it in.
-8. **Time zone names.** Graph's examples use Windows names ("Pacific Standard Time"), and its docs
-   say to set only time zones the mailbox supports. Whether Graph accepts IANA names such as
-   `America/Los_Angeles` in `dateTimeTimeZone` is **UNVERIFIED**. The tools accept IANA names,
-   and the server maps them to Windows names. The mapping comes from
-   `GET /me/outlook/supportedTimeZones` (IANA and Windows standards), cached per run and covered by
-   `MailboxSettings.Read`.
+8. **Time zone names (confirmed in step 6).** Graph's examples use Windows names ("Pacific
+   Standard Time"), but it accepts IANA names such as `America/Los_Angeles` in `dateTimeTimeZone`
+   and in `Prefer: outlook.timezone`, and Outlook shows such events at the right time. So the
+   tools take IANA names, validate them with `zoneinfo`, and send them to Graph **as-is**; no
+   mapping to Windows names. Responses come back in the settings zone via
+   `Prefer: outlook.timezone`.
 9. **All-day end dates are exclusive.** Graph wants an all-day event on 14 March to end at
    midnight on 15 March. The tools take all-day dates as `YYYY-MM-DD` with an **inclusive** end
    date, and the server converts.
@@ -241,7 +241,7 @@ email = "sam@example.com"
 - **Tool outputs** are Pydantic models (`EventSummary`, `EventDetail`, `Category`,
   `AttendeeChange`), flattened and snake_case, e.g. `reminder_minutes: int | None` (None = off).
 - **Graph side stays dicts.** Pure functions in `convert.py` map models ↔ Graph JSON: all-day
-  dates, IANA → Windows zones, recurrence, location, body rendering, attendee merge.
+  dates, time zones (IANA, sent as-is), recurrence, location, body rendering, attendee merge.
 
 ### Q7. Testing
 
@@ -329,7 +329,8 @@ come back as `ToolError` with Graph's code and message.
 - **EventTime (input):** `date_time: str` local wall time, no offset, e.g. `"2026-03-14T09:00"`;
   `time_zone: str | None` IANA name, defaults to the settings time zone.
 - **LocationInput:** `display_name: str`; `address: {street, city, state, postal_code,
-  country_or_region}` (all optional); `coordinates: {latitude, longitude}` (optional).
+  country_or_region}` (all optional); `coordinates: {latitude, longitude}` (optional). A name +
+  full address is enough for Outlook's place card and directions; coordinates add nothing visible.
 - **RecurrenceInput** (create only):
   `pattern: "daily" | "weekly" | "absolute_monthly" | "relative_monthly" | "absolute_yearly" | "relative_yearly"`;
   `interval: int = 1`; `days_of_week: list[weekday] | None`;
@@ -438,10 +439,11 @@ come back as `ToolError` with Graph's code and message.
 
 - **Input:** `source_event_id`, `target_event_id`, `replace_structured_location: bool = false`.
 - **Output:** `{target: EventSummary, copied: Location}`.
-- **Description:** "Copy the full location (name, address, coordinates and Outlook's internal
-  place id, which keeps the map pin) from one event to another. Find a source with
-  `calendar_search_events` and `has_structured_location: true`." (The pin wording waits on the
-  spike.)
+- **Description:** "Copy the full location (name, address, coordinates and Outlook's place link)
+  from one event to another, so it shows the same place card with directions. Use it to reuse a
+  place Outlook resolved before; for a new place, pass a name and full address to
+  create/update instead. Find a source with `calendar_search_events` and
+  `has_structured_location: true`."
 - Annotations: not read-only, not destructive, idempotent.
 
 ### 3.7 `calendar_update_attendees`
@@ -518,16 +520,16 @@ come back as `ToolError` with Graph's code and message.
    prints its id. *You* then ask Claude to read that id with the connector's `read_resource`
    / `outlook_calendar_search` and delete it with `outlook_delete_event`, and we confirm that both
    work on the same id. If they don't, D1 is revisited before step 7.
-   *Results (2026-12-12), details in `docs/graph-notes.md`:* all-day ↔ timed works only with
-   `isAllDay`, `start` and `end` in one PATCH; IANA zones are accepted in event times and in
-   `Prefer: outlook.timezone`, so the IANA → Windows mapping in §0.8 can likely go; a copied
-   location is stored unchanged by a copy; Outlook on the web stores a place picked from its
-   suggestions as `default`/`private` plus a Bing `locationUri`, address and coordinates, and a
-   typed address + coordinates already shows a full place card; calendarView pages default to 10 and honour `$top`; the connector reads,
-   finds and deletes events by this server's ids, so D1 holds. Map pins: pending a look in
-   Outlook.
-7. **Calendar models + convert.** `models.py`, `convert.py` (time zones, all-day, recurrence,
-   location, body rendering). Heavy unit tests.
+   *Results (2026-12-12), details in `docs/graph-notes.md`:*
+   - all-day ↔ timed works only with `isAllDay`, `start` and `end` in one PATCH;
+   - IANA zones work in event times and `Prefer: outlook.timezone`, and Outlook displays them
+     correctly, so there is no IANA → Windows mapping (§0.8);
+   - name + full address gives a full place card with or without coordinates, and copying a
+     resolved location reproduces its card (§0.4);
+   - calendarView pages default to 10 and honour `$top`;
+   - the connector reads, finds and deletes events by this server's ids, so D1 holds.
+7. **Calendar models + convert.** `models.py`, `convert.py` (time zones as IANA names, all-day,
+   recurrence, location, body rendering). Heavy unit tests.
 8. **Search + get.** `calendar_search_events`, `calendar_get_event`.
 9. **Create.** `calendar_create_event` (duplicate check + `allow_duplicate`, defaults,
    transactionId, category check, body, recurrence). Repeat the step 6 id check with an event
