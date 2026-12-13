@@ -4,14 +4,32 @@ Functions take a :class:`GraphClient` that already asks for times in the
 user's zone (``Prefer: outlook.timezone``), so returned times are local.
 """
 
+import uuid
 from datetime import date, datetime, timedelta
 from typing import Any
 from urllib.parse import quote
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from m365_mcp.graph import GraphClient, GraphError
-from m365_mcp.modules.calendar.convert import detail_from_graph, summary_from_graph
-from m365_mcp.modules.calendar.models import Category, EventDetail, EventSummary
+from m365_mcp.modules.calendar.convert import (
+    all_day_range,
+    detail_from_graph,
+    location_to_graph,
+    recurrence_to_graph,
+    render_body,
+    summary_from_graph,
+    timed_range,
+)
+from m365_mcp.modules.calendar.models import (
+    Category,
+    CreateResult,
+    EventDetail,
+    EventSummary,
+    EventTimeOut,
+    NewEvent,
+    local_date_time,
+)
+from m365_mcp.modules.calendar.settings import CalendarSettings
 
 MAX_SEARCH_DAYS = 731  # two years, inclusive of a leap day
 PAGE_SIZE = 100  # calendarView defaults to 10; ~700 events/year here (graph-notes)
@@ -159,3 +177,152 @@ def _get_raw_event(graph: GraphClient, event_id: str, fields: str) -> dict[str, 
                 "or the id may be incomplete; search again to get a current id."
             ) from exc
         raise
+
+
+# -- create -------------------------------------------------------------------------
+
+
+def create_event(graph: GraphClient, settings: CalendarSettings, new: NewEvent) -> CreateResult:
+    """Create an event, unless one with the same subject and start exists (see NewEvent)."""
+    if not new.allow_duplicate and (existing := find_duplicate(graph, settings, new)):
+        when = (
+            existing.start.date_time
+            if existing.is_all_day
+            else existing.start.date_time.replace("T", " ")
+        )
+        warning = (
+            f"An event {existing.subject!r} already starts at {when} "
+            f"{existing.start.time_zone} (id {existing.id}). Nothing was created. Pass "
+            "allow_duplicate: true to create another."
+        )
+        detail = get_event(graph, existing.id)
+        return CreateResult(created=False, event=detail, warnings=[warning])
+
+    warnings: list[str] = []
+    names = new.categories if new.categories is not None else settings.default_categories
+    categories, unknown = check_categories(graph, names) if names else ([], [])
+    if unknown:
+        warnings.append(
+            "Not in your Outlook category list, so shown without a color: "
+            + ", ".join(repr(name) for name in unknown)
+            + ". Use calendar_list_categories for the exact names."
+        )
+
+    body = build_create_body(settings, new, categories)
+    created = graph.post("/me/events", body, idempotent=True)
+    # Read it back so times come in the user's zone, like every other tool.
+    detail = get_event(graph, created["id"])
+    return CreateResult(created=True, event=detail, warnings=warnings)
+
+
+def build_create_body(
+    settings: CalendarSettings, new: NewEvent, categories: list[str]
+) -> dict[str, Any]:
+    """The POST /me/events body. A fresh transactionId per call; graph.py reuses it on retry."""
+    if new.is_all_day:
+        assert new.start_date is not None  # NewEvent guarantees it
+        zone = settings.time_zone
+        first_day = new.start_date
+        start, end = all_day_range(new.start_date, new.end_date or new.start_date, zone)
+    else:
+        assert new.start is not None and new.end is not None
+        zone = new.start.time_zone or settings.time_zone
+        first_day = local_date_time(new.start.date_time).date()
+        start, end = timed_range(new.start, new.end, settings.time_zone)
+
+    body: dict[str, Any] = {
+        "subject": new.subject,
+        "start": start,
+        "end": end,
+        "isAllDay": new.is_all_day,
+        "showAs": new.show_as,
+        "categories": categories,
+        "transactionId": str(uuid.uuid4()),
+    }
+    if new.reminder_off:
+        body["isReminderOn"] = False
+    else:
+        minutes = (
+            new.reminder_minutes
+            if new.reminder_minutes is not None
+            else settings.default_reminder_minutes
+        )
+        body |= {"isReminderOn": True, "reminderMinutesBeforeStart": minutes}
+    if new.location is not None:
+        body["location"] = location_to_graph(new.location)
+    if new.body_lines is not None:
+        body["body"] = {
+            "contentType": "HTML",
+            "content": render_body(new.body_lines, settings.body),
+        }
+    if new.recurrence is not None:
+        body["recurrence"] = recurrence_to_graph(new.recurrence, first_day, zone)
+    return body
+
+
+def check_categories(graph: GraphClient, names: list[str]) -> tuple[list[str], list[str]]:
+    """Names with Outlook's spelling (matched case-insensitively), and the unknown ones."""
+    known = {category.name.casefold(): category.name for category in list_categories(graph)}
+    result: list[str] = []
+    unknown: list[str] = []
+    for raw in names:
+        name = raw.strip()
+        if not name:
+            continue
+        spelled = known.get(name.casefold(), name)
+        if spelled.casefold() in (existing.casefold() for existing in result):
+            continue
+        result.append(spelled)
+        if name.casefold() not in known:
+            unknown.append(name)
+    return result, unknown
+
+
+def find_duplicate(
+    graph: GraphClient, settings: CalendarSettings, new: NewEvent
+) -> EventSummary | None:
+    """An event with the same subject (trimmed, case-insensitive) and the same start.
+
+    Timed: the same instant, and not all-day. All-day: the same date, and all-day.
+    Reminders and everything else are ignored (Outlook clears reminders on past
+    one-off events). For a series, the start given is the first occurrence's.
+    """
+    all_day_date = new.start_date.isoformat() if new.start_date else None
+    if new.is_all_day:
+        assert new.start_date is not None
+        zone = ZoneInfo(settings.time_zone)
+        window_start = datetime.combine(new.start_date, datetime.min.time(), zone)
+        window_end = window_start + timedelta(days=1)
+    else:
+        assert new.start is not None
+        zone = ZoneInfo(new.start.time_zone or settings.time_zone)
+        window_start = local_date_time(new.start.date_time).replace(tzinfo=zone)
+        window_end = window_start + timedelta(minutes=1)
+
+    items = graph.get_all(
+        "/me/calendarView",
+        {
+            "startDateTime": window_start.isoformat(),
+            "endDateTime": window_end.isoformat(),
+            "$select": SUMMARY_FIELDS,
+            "$top": str(PAGE_SIZE),
+        },
+    ).items
+    wanted = new.subject.casefold()
+    for item in items:
+        event = summary_from_graph(item)
+        if " ".join(event.subject.split()).casefold() != wanted:
+            continue
+        if new.is_all_day:
+            if event.is_all_day and event.start.date_time == all_day_date:
+                return event
+        elif not event.is_all_day and _instant(event.start) == window_start:
+            return event
+    return None
+
+
+def _instant(value: EventTimeOut) -> datetime | None:
+    try:
+        return datetime.fromisoformat(value.date_time).replace(tzinfo=ZoneInfo(value.time_zone))
+    except (ValueError, ZoneInfoNotFoundError):
+        return None

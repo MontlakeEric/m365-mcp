@@ -543,9 +543,15 @@ come back as `ToolError` with Graph's code and message.
 9. **Create.** `calendar_create_event` (duplicate check + `allow_duplicate`, defaults,
    transactionId, category check, body, recurrence). Repeat the step 6 id check with an event
    made by the real `calendar_create_event` tool, deleted through the connector.
+   The duplicate check compares subject and start only, never reminders: Outlook clears
+   `isReminderOn` on a one-off event when its reminder is dismissed (series occurrences keep
+   theirs), so past single events read back with `reminder_minutes: null`. Nothing in this
+   server "fixes" reminders on past events.
 10. **Update.** `calendar_update_event` (read-before-write, all-day conversion, location guard,
     category add/remove, occurrence refusal, attendee warning).
 11. **Copy location.** `calendar_copy_location`, copying the raw Graph location object (§3.6).
+    Live test source: your "Pickle at the Palms" event on 9 Nov 2026, the one of 19 with a
+    structured location.
 12. **Attendees.** `calendar_update_attendees` (allowlist, organizer check, merge, attendees-only
     PATCH). Unit tests for every merge case. *You:* put an address you control on the allowlist and
     check by hand that the invite, a second add (no duplicate email to the first person), and a

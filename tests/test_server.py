@@ -56,13 +56,14 @@ async def test_calendar_tools_and_instructions(settings: Settings, graph: GraphC
         instructions = client.instructions
     by_name = {tool.name: tool for tool in tools}
     assert sorted(by_name) == [
+        "calendar_create_event",
         "calendar_get_event",
         "calendar_list_categories",
         "calendar_search_events",
     ]
     for tool in tools:
         assert tool.annotations is not None
-        assert tool.annotations.read_only_hint is True
+        assert tool.annotations.read_only_hint is (tool.name != "calendar_create_event")
     assert "exact category names" in (by_name["calendar_list_categories"].description or "")
     assert instructions is not None
     assert instructions.startswith(BASE_INSTRUCTIONS)

@@ -23,6 +23,7 @@ RecurrencePattern = Literal[
     "relative_yearly",
 ]
 ShowAs = Literal["free", "tentative", "busy", "oof", "workingElsewhere", "unknown"]
+ShowAsInput = Literal["free", "tentative", "busy", "oof", "workingElsewhere"]
 EventType = Literal["single", "occurrence", "exception", "series_master"]
 
 
@@ -182,6 +183,54 @@ class RecurrenceInput(_Input):
         return self
 
 
+class NewEvent(_Input):
+    """Everything calendar_create_event takes, checked as a whole."""
+
+    subject: str
+    start: EventTime | None = None
+    end: EventTime | None = None
+    is_all_day: bool = False
+    start_date: date | None = None
+    end_date: date | None = None
+    location: LocationInput | None = None
+    categories: list[str] | None = None
+    reminder_minutes: int | None = Field(default=None, ge=0, le=40320)
+    reminder_off: bool = False
+    show_as: ShowAsInput = "busy"
+    body_lines: list[str] | None = None
+    recurrence: RecurrenceInput | None = None
+    allow_duplicate: bool = False
+
+    @field_validator("subject")
+    @classmethod
+    def _subject(cls, value: str) -> str:
+        value = " ".join(value.split())
+        if not value:
+            raise ValueError("subject is empty")
+        return value
+
+    @model_validator(mode="after")
+    def _consistent(self) -> Self:
+        if self.is_all_day:
+            if self.start is not None or self.end is not None:
+                raise ValueError(
+                    "an all-day event takes start_date and end_date, not start and end"
+                )
+            if self.start_date is None:
+                raise ValueError("an all-day event needs start_date")
+        else:
+            if self.start_date is not None or self.end_date is not None:
+                raise ValueError(
+                    "start_date and end_date are for all-day events; set is_all_day: true, "
+                    "or give start and end times"
+                )
+            if self.start is None or self.end is None:
+                raise ValueError("a timed event needs both start and end")
+        if self.reminder_off and self.reminder_minutes is not None:
+            raise ValueError("give reminder_minutes or reminder_off, not both")
+        return self
+
+
 # -- outputs ---------------------------------------------------------------------
 
 
@@ -271,3 +320,11 @@ BodyLines = Annotated[
         )
     ),
 ]
+
+
+class CreateResult(BaseModel):
+    created: bool = Field(
+        description="False if an event with the same subject and start already existed."
+    )
+    event: EventDetail = Field(description="The new event, or the existing one if not created.")
+    warnings: list[str]

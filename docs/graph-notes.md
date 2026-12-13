@@ -120,3 +120,17 @@ Two details:
 - After the delete, `GET /me/events/<id>` returned **400
   `RequestBroker--ParseUri`**, not 404. Error mapping should treat that code on
   a known-good id as "not found (deleted)".
+
+### Repeated with `calendar_create_event` (step 9, 2026-12-12)
+
+An event created by the real tool (default category and reminder from
+settings, name + address location, `body_lines` body):
+
+- the connector's `read_resource` returned it by the same id, with the body,
+  location and category intact; Exchange wraps the body in its own
+  `<html>` and adds line breaks after each `<br>`;
+- a second identical `calendar_create_event` call returned that event with
+  `created: false` instead of creating another;
+- `outlook_delete_event` deleted it, after which `calendar_search_events`
+  no longer found it and `calendar_get_event` returned the "No event with
+  id" message.
