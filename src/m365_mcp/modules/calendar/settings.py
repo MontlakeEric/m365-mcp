@@ -6,10 +6,10 @@ who may be invited to events.
 """
 
 import re
-import zoneinfo
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from m365_mcp.modules.calendar.models import iana_time_zone
 from m365_mcp.settings import Settings
 
 SECTION = "calendar"
@@ -72,13 +72,7 @@ class CalendarSettings(_Section):
     @field_validator("time_zone")
     @classmethod
     def _known_time_zone(cls, value: str) -> str:
-        try:
-            zoneinfo.ZoneInfo(value)
-        except (zoneinfo.ZoneInfoNotFoundError, ValueError):
-            raise ValueError(
-                f"{value!r} is not an IANA time zone name (e.g. America/Los_Angeles)"
-            ) from None
-        return value
+        return iana_time_zone(value)
 
     @model_validator(mode="after")
     def _unique_invitees(self) -> "CalendarSettings":
