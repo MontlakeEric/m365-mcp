@@ -41,18 +41,50 @@ Outlook checks below).
 
 ## Locations and map pins (plan §0.4)
 
-- **Copying a location Outlook resolved** (from an event with
-  `locationType: localBusiness`, `uniqueIdType: bing`, address and
-  coordinates) and POSTing the whole object stored it **unchanged**, including
-  `locationType: localBusiness`, `uniqueId` and `uniqueIdType: bing`.
-  `locationType` is documented as read-only, but it is accepted on create.
-- **A typed location** (display name, full address, coordinates) is stored as
-  `locationType: default`, `uniqueIdType: private`, with `uniqueId` set to the
-  display name. Address and coordinates are kept as sent.
-- Across about 230 events with a location in the second half of 2026, the
-  resolved (`bing`) ones were a small minority. Most were plain
-  `default`/`private` display names.
-- **Pending (needs Outlook):** whether each test event shows a map pin.
+### How Outlook stores a place it resolved
+
+A test event where you picked a business from Outlook on the web's location
+suggestions (`[m365-mcp spike] location source`) is stored as:
+
+- `locationType: default`, `uniqueIdType: private`, `uniqueId` = the display
+  name, the same as a typed location. It is not `localBusiness`/`bing`.
+- `locationUri` = a Bing local-business URL
+  (`https://www.bingapis.com/api/v6/localbusinesses/<id>`).
+- Full `address` and `coordinates`.
+- `locations` holds the same object plus `addedBy: ""`.
+
+So the only things that mark it as resolved are `locationUri`, `address` and
+`coordinates`; no field holds anything a typed location can't. (Older events
+in this mailbox do carry `localBusiness`/`bing`; they were probably created by
+a different Outlook client.)
+
+### Copying a location (`copy_location`)
+
+- **Resolved source (copy 2):** POSTing the source's `location` object as-is
+  gives a `location` identical in every field, `locationUri` included. In
+  `locations`, the only difference is that the copy has no `addedBy` key
+  (the source has `addedBy: ""`).
+- **Older `localBusiness`/`bing` source (copy 1):** stored unchanged too,
+  `locationType` and `uniqueIdType` included, although the docs call
+  `locationType` read-only. Its source was most likely a typed name from an
+  invitation, so its "No address" card in Outlook says nothing about copying.
+
+### Typed locations
+
+| Sent | Stored | Outlook on the web card |
+|---|---|---|
+| Name + full address + coordinates | `default`/`private`, `locationUri: ""`, address and coordinates as sent | Full place card: name, address as a link, Directions |
+| Name + full address, no coordinates | `default`/`private`, `locationUri: ""`, address as sent, `coordinates: {}` | **Pending your check** |
+
+Graph does not geocode: an address sent without coordinates stays without
+coordinates.
+
+### Outlook checks (pending)
+
+- `location copied 2`: does its card match the source's (address, Directions)?
+- `location address only`: does it show the address and Directions without
+  coordinates?
+- `IANA zone`: does it show at 09:00–10:00, like `all-day A`?
 
 ## calendarView paging
 

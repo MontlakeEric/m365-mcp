@@ -521,8 +521,9 @@ come back as `ToolError` with Graph's code and message.
    *Results (2026-12-12), details in `docs/graph-notes.md`:* all-day ↔ timed works only with
    `isAllDay`, `start` and `end` in one PATCH; IANA zones are accepted in event times and in
    `Prefer: outlook.timezone`, so the IANA → Windows mapping in §0.8 can likely go; a copied
-   resolved location is stored unchanged (`localBusiness`/`bing`), a typed one as
-   `default`/`private`; calendarView pages default to 10 and honour `$top`; the connector reads,
+   location is stored unchanged by a copy; Outlook on the web stores a place picked from its
+   suggestions as `default`/`private` plus a Bing `locationUri`, address and coordinates, and a
+   typed address + coordinates already shows a full place card; calendarView pages default to 10 and honour `$top`; the connector reads,
    finds and deletes events by this server's ids, so D1 holds. Map pins: pending a look in
    Outlook.
 7. **Calendar models + convert.** `models.py`, `convert.py` (time zones, all-day, recurrence,

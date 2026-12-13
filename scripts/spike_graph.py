@@ -9,6 +9,8 @@ reminders off and shown as free. `cleanup` deletes them.
     uv run python scripts/spike_graph.py allday      # all-day -> timed PATCH
     uv run python scripts/spike_graph.py timezones   # IANA names in events and Prefer
     uv run python scripts/spike_graph.py location [SOURCE_EVENT_ID]
+    uv run python scripts/spike_graph.py copy2       # copy "location source", diff
+    uv run python scripts/spike_graph.py addressonly
     uv run python scripts/spike_graph.py paging
     uv run python scripts/spike_graph.py cleanup
 
@@ -216,6 +218,70 @@ def location(source_id: str | None) -> None:
         print("\nNow open these events in Outlook and check whether each shows a map pin.")
 
 
+def find_spike_event(graph: GraphClient, subject: str) -> dict[str, Any]:
+    """The spike-day event with exactly this subject."""
+    found = graph.get_all(
+        "/me/calendarView",
+        {
+            "startDateTime": f"{SPIKE_DAY}T00:00:00-08:00",
+            "endDateTime": f"{NEXT_DAY}T00:00:00-08:00",
+            "$select": "id,subject",
+        },
+    ).items
+    matches = [e for e in found if e["subject"] == subject]
+    if len(matches) != 1:
+        sys.exit(f"expected one event titled {subject!r} on {SPIKE_DAY}, found {len(matches)}")
+    return matches[0]
+
+
+def diff(a: Any, b: Any, path: str = "location") -> list[str]:
+    """Differences between two JSON values, one line per differing leaf."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        lines: list[str] = []
+        for key in sorted(set(a) | set(b)):
+            lines += diff(a.get(key, "<missing>"), b.get(key, "<missing>"), f"{path}.{key}")
+        return lines
+    return [] if a == b else [f"{path}: {a!r} -> {b!r}"]
+
+
+def copy2() -> None:
+    """Copy the location of the event you resolved in Outlook, then diff."""
+    with connect() as graph:
+        source = find_spike_event(graph, f"{PREFIX} location source")
+        before = graph.get(f"/me/events/{source['id']}", {"$select": "location,locations"})
+        made = create(
+            graph, "location copied 2", start=timed(15), end=timed(16), location=before["location"]
+        )
+        after = graph.get(f"/me/events/{made['id']}", {"$select": "location,locations"})
+        show("source: location", before["location"])
+        show("source: locations", before["locations"])
+        show("copy: location", after["location"])
+        show("copy: locations", after["locations"])
+        changes = diff(before["location"], after["location"])
+        changes += diff(before["locations"], after["locations"], "locations")
+        print("\n== diff (source -> copy)")
+        print("\n".join(changes) if changes else "identical")
+
+
+def address_only() -> None:
+    """The typed library location again, without coordinates."""
+    typed = {
+        "displayName": "Seattle Central Library",
+        "address": {
+            "street": "1000 4th Ave",
+            "city": "Seattle",
+            "state": "WA",
+            "postalCode": "98104",
+            "countryOrRegion": "United States",
+        },
+    }
+    with connect() as graph:
+        made = create(
+            graph, "location address only", start=timed(16), end=timed(17), location=typed
+        )
+        show("address only: stored location", graph.get(f"/me/events/{made['id']}")["location"])
+
+
 def paging() -> None:
     with connect() as graph:
         page = graph.get(
@@ -280,6 +346,8 @@ def main() -> None:
         "allday": allday,
         "timezones": timezones,
         "location": lambda: location(rest[0] if rest else None),
+        "copy2": copy2,
+        "addressonly": address_only,
         "paging": paging,
         "cleanup": cleanup,
     }
