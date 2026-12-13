@@ -719,11 +719,19 @@ def update_attendees(
             ],
         )
 
+    warnings: list[str] = []
+    # Seen live: on a series, each person added or removed gets one email for
+    # the series plus one per exception (docs/graph-notes.md).
+    if scope == "series" and (extra := _exception_count(graph, current["id"])):
+        warnings.append(
+            f"This series has {extra} occurrence(s) changed on their own, so each person "
+            f"invited or removed also got {extra} extra email(s), one per such occurrence "
+            f"({extra + 1} in all)."
+        )
     patched = graph.patch(
         f"/me/events/{quote(current['id'], safe='')}", {"attendees": merge.attendees}
     )
     after = _get_raw_event(graph, patched.get("id") or current["id"], ATTENDEE_FIELDS)
-    warnings: list[str] = []
     final = {
         (a.get("emailAddress") or {}).get("address", "").casefold()
         for a in after.get("attendees") or []
@@ -741,3 +749,13 @@ def update_attendees(
         unchanged=merge.unchanged,
         warnings=warnings,
     )
+
+
+def _exception_count(graph: GraphClient, master_id: str) -> int:
+    """How many occurrences of a series were changed on their own (its exceptions)."""
+    master = graph.get(
+        f"/me/events/{quote(master_id, safe='')}",
+        # The expanded exceptions take the outer $select (docs/graph-notes.md).
+        {"$select": "id", "$expand": "exceptionOccurrences"},
+    )
+    return len(master.get("exceptionOccurrences") or [])

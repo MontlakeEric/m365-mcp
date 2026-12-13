@@ -1,7 +1,7 @@
 # m365-mcp: phase 1 plan
 
-Status (2026-12-13): steps 1–11 done and pushed; step 12 (`calendar_update_attendees`)
-is committed and waits for your manual invite check (see the step 12 notes in §4). See "Progress" at the end of §4. Revisions since the plan was
+Status (2026-12-13): steps 1–12 done (step 12's manual invite check passed; results in
+`docs/graph-notes.md`); next is step 13. See "Progress" at the end of §4. Revisions since the plan was
 approved are marked in place (D7 revised, §0.15–§0.17, step 6, 10 and 11 results).
 Sources were checked on 2026-12-12 against learn.microsoft.com (Graph v1.0), the MSAL Python
 docs and PyPI, and the MCP Python SDK docs and spec. Anything the docs do not settle is marked
@@ -684,10 +684,12 @@ come back as `ToolError` with Graph's code and message.
       (4 attempts within 45 s). Repeating an attendees-only PATCH with the same full list
       should send no second email, since nothing changed between them: **UNVERIFIED**, so
       watch for duplicate emails in the manual check, or don't retry this PATCH on network
-      errors.
+      errors. **Checked live:** a repeated PATCH sent no second email; normal retries stay.
     - **Series masters:** whether changing a master's attendees touches its exceptions (they
       can hold their own attendee lists) is **UNVERIFIED**. Check it in the manual test with a
       series that has a moved occurrence, the same way step 10 checked time changes.
+      **Checked live:** it does. The exception takes the change and keeps its move, and each
+      person added or removed gets one email for the series plus one per exception.
     - **Live checks:** test events still follow CLAUDE.md (`[m365-mcp …]`, far future, free,
       no reminders). Only the user's own controlled address goes on the allowlist for the
       manual invite test, and only the user runs that test.
@@ -697,6 +699,12 @@ come back as `ToolError` with Graph's code and message.
     keeps the client's normal retries (network errors included) until the manual check
     shows whether a repeated attendees-only PATCH sends a second email; the two
     **UNVERIFIED** points above are still open, and the results go in `graph-notes.md`.
+    *Manual check (2026-12-13), details in `graph-notes.md`:* invite, a second add (no
+    email), removal, a repeated PATCH (one email) and a series master with a moved
+    occurrence all behaved as planned. On a series, each person added or removed also gets
+    one email per exception, so the description says so and, on a series with exceptions,
+    the result warns with the count (read from the master's expanded
+    `exceptionOccurrences`).
 13. **Smoke test + README finish.** `scripts/smoke.py`, run it live together, finish the README
     (including the note that the connector isn't bound by the allowlist).
 
@@ -718,7 +726,7 @@ I stop after each for your review.
 | 9 Create | `40b1ef1`, `536007b`, `80f0042` |
 | 10 Update | `6c5ffdf`, `bd9b76b`, `09c4a92` |
 | 11 Copy location | `e355e66`; follow-ups `a9f21c0`, `362e6ea` (attendees without the organizer, `EventDetail.organizer`, Graph retries: 4 attempts within a 45 s deadline) |
-| 12 Attendees | (this commit; manual invite check pending) |
+| 12 Attendees | `2aed7d2`; follow-up (this commit: results, per-exception email warning) |
 | 13 | not started |
 
 ## 5. Deferred (not phase 1)

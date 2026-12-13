@@ -303,6 +303,50 @@ async def test_series_master_is_accepted(settings: Settings, graph: GraphClient)
     data = ok(await call(settings, graph, event_id="master-id", add=["alex@example.com"]))
     assert fake.patch.calls.last.request.url.path.endswith("/master-id")
     assert data["scope"] == "series"
+    # No exceptions, so no extra emails to warn about.
+    assert data["warnings"] == []
+
+
+@pytest.mark.anyio
+@respx.mock
+async def test_series_with_exceptions_warns_about_extra_emails(
+    settings: Settings, graph: GraphClient
+) -> None:
+    # Seen live: each person gets one email for the series plus one per exception.
+    exceptions = [{"id": "exc-1"}, {"id": "exc-2"}]
+    fake = FakeGraph(graph_event("master-id", type="seriesMaster"))
+    fake.get.mock(
+        side_effect=lambda request: httpx.Response(
+            200,
+            json=fake.event
+            | (
+                {"exceptionOccurrences": exceptions}
+                if request.url.params.get("$expand") == "exceptionOccurrences"
+                else {}
+            ),
+        )
+    )
+    data = ok(await call(settings, graph, event_id="master-id", add=["alex@example.com"]))
+    assert data["warnings"] == [
+        "This series has 2 occurrence(s) changed on their own, so each person invited or "
+        "removed also got 2 extra email(s), one per such occurrence (3 in all)."
+    ]
+    assert emails(fake.sent["attendees"]) == [
+        "pat@example.com",
+        "riley@example.org",
+        "alex@example.com",
+    ]
+
+
+@pytest.mark.anyio
+@respx.mock
+async def test_series_no_op_doesnt_look_up_exceptions(
+    settings: Settings, graph: GraphClient
+) -> None:
+    fake = FakeGraph(graph_event("master-id", type="seriesMaster", attendees=[ALEX_ENTRY]))
+    data = ok(await call(settings, graph, event_id="master-id", add=["alex@example.com"]))
+    assert fake.get.call_count == 1
+    assert "no one was emailed" in data["warnings"][0]
 
 
 @pytest.mark.anyio
@@ -431,6 +475,7 @@ async def test_description_and_annotations(tmp_path: Path, graph: GraphClient) -
     assert "outlook_create_event or outlook_update_event" in description
     assert "wait for them to confirm" in description
     assert "series_master_id" in description
+    assert "one extra email per occurrence moved or changed on its own" in description
     assert f"The user's time zone is {LA}." in description
     assert description.endswith(f"Follow the user's calendar conventions:\n{CONVENTIONS}")
     # Allowlisted people's names and addresses stay out of the description.

@@ -253,3 +253,43 @@ So GET network errors were already retried; the outage outlasted three
 attempts. `graph.py` now makes 4 attempts (waits 1, 2, 4 s) and logs each
 retry at INFO with no URL. The old retry lines were WARNINGs carrying the
 request path (no query string) and, for network errors, the exception text.
+
+## Invitations with `calendar_update_attendees` (step 12, 2026-12-13)
+
+Checked by the user from a claude.ai chat with the tools, inviting only an
+address they control, on test events titled `[m365-mcp step12] …` on
+2027-01-20 (free, no reminder). Emails counted at the invitee's mailbox and
+in the organizer's Sent Items.
+
+- **Invite:** one invitation email. `calendar_get_event` then showed
+  `attendee_count: 1` (organizer left out). The invitee accepted.
+- **Second add of the same person:** reported as "already invited" under
+  `unchanged` with the "no one was emailed" warning, nothing written, no
+  email; the response still read `accepted`.
+- **Removal:** one cancellation email; `attendee_count` back to 0.
+- **A repeated attendees-only PATCH sends no second email.** A script sent
+  the same `{"attendees": […]}` body (the invitee added) twice in a row, as
+  a retry after a lost response would: both left one attendee entry, and
+  exactly one invitation arrived. So the PATCH keeps `graph.py`'s normal
+  retries, network errors included.
+- **Series master with a moved occurrence** (weekly from 20 Jan, 3
+  occurrences, 27 Jan moved to Thu 28 Jan 10:00), run twice with the same
+  results:
+  - the moved occurrence's own id was refused with the master id, and
+    nothing changed;
+  - **adding via the master sent 2 invitations**, one for the series and one
+    for the exception. The exception got the attendee and stayed on 28 Jan
+    10:00 (an attendee change on the master doesn't reset exceptions). The
+    invitee's calendar matched: 20 Jan, 28 Jan 10:00 (shown as a changed
+    occurrence), 3 Feb, nothing on 27 Jan;
+  - **removing via the master sent 2 cancellations**, the series' and one
+    for the 28 Jan occurrence. The exception lost the attendee too and
+    stayed on 28 Jan;
+  - the organizer's Sent Items held 2 invitations and 2 cancellations.
+
+So on a series, each person added or removed gets one email for the series
+plus one per exception. The tool's description says so, and on a series with
+exceptions its result warns with the count.
+
+All test events were deleted with the connector; a search for `[m365-mcp`
+over Jan–Mar 2027 found nothing.

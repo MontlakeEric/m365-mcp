@@ -137,7 +137,10 @@ ATTENDEES_DESCRIPTION = (
     "(case-insensitive). Only people on the user's invite allowlist can be added or removed; "
     "if anyone isn't on it, the whole call is refused and nothing is sent. Works only on "
     "events the user organizes: a single event, or a whole recurring series by its "
-    "series_master_id (an occurrence's own id is refused). Someone already invited, or not "
+    "series_master_id (an occurrence's own id is refused). On a series, each person added "
+    "or removed also gets one extra email per occurrence moved or changed on its own "
+    "(calendar_search_events shows those as type 'exception'), so tell the user how many "
+    "emails to expect before calling. Someone already invited, or not "
     "on the event when removing, is reported as unchanged and not emailed again. Do this as "
     "the last step: once people are invited, every change to the event emails them an update."
 )
