@@ -131,7 +131,10 @@ resources. `graph.py` will do: base URL, bearer header from a token-provider cal
 retry on 429/503/504 honoring `Retry-After` (max 3 tries; a wait over 30 s fails fast instead),
 network errors retried for GET/PATCH/DELETE but for POST only when the caller marks it idempotent
 (event creation, thanks to `transactionId`), and a `GraphError` that carries Graph's
-`error.code` and `error.message`. It uses sync `httpx.Client`; MSAL is sync, and the SDK runs sync
+`error.code` and `error.message`. **Revised 2026-12-13** (after a live 503 + read timeout, see
+graph-notes): max **4** tries (waits 1, 2, 4 s); each retry is logged at INFO with only the
+method, attempt and status or exception class (no URL, path or query), giving up is a WARNING,
+and the error says how many attempts were made and that trying again shortly usually works. It uses sync `httpx.Client`; MSAL is sync, and the SDK runs sync
 tools on a worker thread.
 
 ### Q2. Graph details (checked)
@@ -663,7 +666,7 @@ I stop after each for your review.
 | 8 Search + get | `19ceeae`, `c01d355` |
 | 9 Create | `40b1ef1`, `536007b`, `80f0042` |
 | 10 Update | `6c5ffdf`, `bd9b76b`, `09c4a92` |
-| 11 Copy location | this commit (awaiting review; test events cleaned up) |
+| 11 Copy location | `e355e66`; attendee count and retry follow-up in the next commit (awaiting review) |
 | 12–13 | not started |
 
 ## 5. Deferred (not phase 1)

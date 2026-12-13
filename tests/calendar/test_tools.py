@@ -108,6 +108,7 @@ async def test_search_request(settings: Settings, graph: GraphClient) -> None:
     assert query["endDateTime"] == ["2026-03-15T00:00:00-07:00"]
     assert query["$top"] == ["100"]
     assert "reminderMinutesBeforeStart" in query["$select"][0]
+    assert "organizer" in query["$select"][0].split(",")
     assert request.headers["Prefer"] == f'IdType="ImmutableId", outlook.timezone="{LA}"'
 
 
@@ -242,7 +243,10 @@ async def test_get_event(settings: Settings, graph: GraphClient) -> None:
     request = route.calls.last.request
     # The id is trimmed and percent-encoded as one path segment.
     assert request.url.raw_path.startswith(b"/v1.0/me/events/AAkALgAA%2Babc%2Fdef%3D?")
-    assert "body" in parse_qs(urlsplit(str(request.url)).query)["$select"][0]
+    select = parse_qs(urlsplit(str(request.url)).query)["$select"][0].split(",")
+    assert "body" in select
+    # Needed to leave the organizer out of attendees and attendee_count.
+    assert "organizer" in select
 
 
 @pytest.mark.anyio

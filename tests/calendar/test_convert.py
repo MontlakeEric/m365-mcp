@@ -465,3 +465,51 @@ def test_detail_from_graph() -> None:
     assert out.recurrence is not None and out.recurrence.days_of_week == ["saturday"]
     assert out.is_organizer
     assert out.warnings == ["Category 'classes' was corrected to 'Classes'."]
+
+
+ME = {"name": "Sam Example", "address": "sam@example.com"}
+
+
+def attendee(name: str, address: str, response: str = "none") -> dict[str, Any]:
+    return {
+        "type": "required",
+        "status": {"response": response},
+        "emailAddress": {"name": name, "address": address},
+    }
+
+
+def test_the_organizer_is_not_counted_as_an_attendee() -> None:
+    # The connector lists the organizer as an attendee (docs/graph-notes.md).
+    event = graph_event(
+        organizer={"emailAddress": ME}, attendees=[attendee("Sam Example", "SAM@example.com")]
+    )
+    assert summary_from_graph(event).attendee_count == 0
+    detail = detail_from_graph(event)
+    assert detail.attendee_count == 0
+    assert detail.attendees == []
+
+
+def test_other_attendees_are_counted() -> None:
+    event = graph_event(
+        organizer={"emailAddress": ME},
+        attendees=[
+            attendee("Sam Example", "sam@example.com"),
+            attendee("Alex Example", "alex@example.com", "accepted"),
+        ],
+    )
+    detail = detail_from_graph(event)
+    assert detail.attendee_count == 1
+    assert [a.email for a in detail.attendees] == ["alex@example.com"]
+
+
+def test_attendees_of_someone_elses_meeting() -> None:
+    # Invited by Alex: Alex (the organizer) isn't listed, the user is.
+    event = graph_event(
+        isOrganizer=False,
+        organizer={"emailAddress": {"name": "Alex Example", "address": "alex@example.com"}},
+        attendees=[
+            attendee("Alex Example", "alex@example.com"),
+            attendee("Sam Example", "sam@example.com", "accepted"),
+        ],
+    )
+    assert [a.email for a in detail_from_graph(event).attendees] == ["sam@example.com"]

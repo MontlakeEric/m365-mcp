@@ -402,7 +402,9 @@ class EventSummary(BaseModel):
     series_master_id: str | None = Field(
         description="For occurrences and exceptions: the id to use to change the series."
     )
-    attendee_count: int
+    attendee_count: int = Field(
+        description="People invited, not counting the organizer (0 = no one else is invited)."
+    )
     web_link: str | None
 
 
@@ -410,7 +412,9 @@ class EventDetail(EventSummary):
     body_html: str
     recurrence: RecurrenceOut | None
     is_organizer: bool
-    attendees: list[Attendee]
+    attendees: list[Attendee] = Field(
+        description="People invited, without the organizer, with their responses."
+    )
     warnings: list[str] = Field(default_factory=list)
 
 

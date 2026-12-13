@@ -272,9 +272,28 @@ def summary_from_graph(event: GraphJson) -> EventSummary:
         show_as=event.get("showAs") or "unknown",
         type=_EVENT_TYPES.get(event.get("type") or "", "single"),
         series_master_id=event.get("seriesMasterId"),
-        attendee_count=len(event.get("attendees") or []),
+        attendee_count=len(other_attendees(event)),
         web_link=event.get("webLink"),
     )
+
+
+def other_attendees(event: GraphJson) -> list[GraphJson]:
+    """The event's attendees without its organizer.
+
+    The connector's outlook_create_event lists the organizer as an attendee
+    (seen live), so a plain count reads "1 attendee" on an event nobody else
+    is invited to. Without an organizer address, every attendee is kept.
+    """
+    organizer = _address((event.get("organizer") or {}).get("emailAddress"))
+    return [
+        attendee
+        for attendee in event.get("attendees") or []
+        if not organizer or _address(attendee.get("emailAddress")) != organizer
+    ]
+
+
+def _address(email: GraphJson | None) -> str:
+    return ((email or {}).get("address") or "").strip().casefold()
 
 
 def attendee_from_graph(value: GraphJson) -> Attendee:
@@ -294,6 +313,6 @@ def detail_from_graph(event: GraphJson, warnings: Iterable[str] = ()) -> EventDe
         body_html=(event.get("body") or {}).get("content") or "",
         recurrence=recurrence_from_graph(event.get("recurrence")),
         is_organizer=bool(event.get("isOrganizer")),
-        attendees=[attendee_from_graph(a) for a in event.get("attendees") or []],
+        attendees=[attendee_from_graph(a) for a in other_attendees(event)],
         warnings=list(warnings),
     )

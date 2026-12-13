@@ -16,6 +16,7 @@ from m365_mcp.modules.calendar.convert import (
     detail_from_graph,
     location_from_graph,
     location_to_graph,
+    other_attendees,
     recurrence_to_graph,
     render_body,
     summary_from_graph,
@@ -42,9 +43,9 @@ PAGE_SIZE = 100  # calendarView defaults to 10; ~700 events/year here (graph-not
 
 SUMMARY_FIELDS = (
     "id,subject,start,end,isAllDay,location,categories,isReminderOn,"
-    "reminderMinutesBeforeStart,showAs,type,seriesMasterId,attendees,webLink"
+    "reminderMinutesBeforeStart,showAs,type,seriesMasterId,attendees,organizer,webLink"
 )
-DETAIL_FIELDS = SUMMARY_FIELDS + ",body,recurrence,isOrganizer,organizer"
+DETAIL_FIELDS = SUMMARY_FIELDS + ",body,recurrence,isOrganizer"
 
 # Graph's answers for an id that isn't (or is no longer) on the calendar. A
 # deleted event's immutable id gets 400 RequestBroker--ParseUri, not 404
@@ -437,27 +438,9 @@ def update_event(
 
 
 def _attendee_warning(event: dict[str, Any]) -> str | None:
-    if event.get("isOrganizer") and (others := _other_attendees(event)):
+    if event.get("isOrganizer") and (others := len(other_attendees(event))):
         return f"The event has {others} attendee(s) besides you; Outlook emailed them an update."
     return None
-
-
-def _other_attendees(event: dict[str, Any]) -> int:
-    """Attendees other than the organizer, who gets no update email.
-
-    The connector's outlook_create_event lists the organizer as an attendee
-    (seen live), so counting every attendee warned about emails nobody got.
-    """
-    organizer = _address((event.get("organizer") or {}).get("emailAddress"))
-    return sum(
-        1
-        for attendee in event.get("attendees") or []
-        if not organizer or _address(attendee.get("emailAddress")) != organizer
-    )
-
-
-def _address(email: dict[str, Any] | None) -> str:
-    return ((email or {}).get("address") or "").strip().casefold()
 
 
 def _time_patch(settings: CalendarSettings, update: EventUpdate) -> dict[str, Any]:

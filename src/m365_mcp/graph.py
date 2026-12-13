@@ -7,7 +7,9 @@ It does the few things every module needs and nothing more:
   connector returns and don't change when an item moves between folders
 - follows ``@odata.nextLink`` paging
 - retries throttling (429) and temporary outages (503, 504), honouring
-  ``Retry-After``
+  ``Retry-After``, and network errors (timeouts, dropped connections) on
+  requests that are safe to repeat; each retry is logged at INFO with only
+  the method, attempt and status or error type (no URL, no query string)
 - turns Graph's error body into a :class:`GraphError` whose message can go
   straight back to Claude
 
@@ -81,7 +83,7 @@ class GraphClient:
         *,
         prefer_time_zone: str | None = None,
         base_url: str = GRAPH_BASE_URL,
-        max_attempts: int = 3,
+        max_attempts: int = 4,
         max_retry_wait: float = 30.0,
         timeout: float = 30.0,
         http: httpx.Client | None = None,
@@ -219,11 +221,16 @@ class GraphClient:
                     method, url, params=params, json=json, headers=self._headers()
                 )
             except httpx.TransportError as exc:
-                if not retry_network or last_attempt:
-                    raise GraphError(f"network error: {exc.__class__.__name__}: {exc}") from exc
-                wait = _backoff(attempt)
-                log.warning("%s %s: %s, retrying in %.1fs", method, _path(url), exc, wait)
-                self._sleep(wait)
+                reason = exc.__class__.__name__
+                if not retry_network:
+                    raise GraphError(f"network error: {reason}: {exc}") from exc
+                if last_attempt:
+                    self._log_give_up(method, attempt, reason)
+                    raise GraphError(
+                        f"network error after {attempt} attempts: {reason}: {exc}. This is "
+                        "usually temporary; try again shortly."
+                    ) from exc
+                self._log_retry(method, attempt, reason, _backoff(attempt))
                 continue
 
             log.debug("%s %s -> %s", method, _path(url), response.status_code)
@@ -232,22 +239,37 @@ class GraphClient:
                 if wait is None:  # not `or`: a Retry-After of 0 means "retry now"
                     wait = _backoff(attempt)
                 if wait <= self._max_retry_wait:
-                    log.warning(
-                        "%s %s -> %s, retrying in %.1fs",
-                        method,
-                        _path(url),
-                        response.status_code,
-                        wait,
-                    )
-                    self._sleep(wait)
+                    self._log_retry(method, attempt, str(response.status_code), wait)
                     continue
             if response.is_error:
-                raise _error_from(response)
+                error = _error_from(response)
+                if response.status_code in RETRY_STATUSES and attempt > 1:
+                    self._log_give_up(method, attempt, str(response.status_code))
+                    error.message += (
+                        f" (after {attempt} attempts; this is usually temporary, so try "
+                        "again shortly)"
+                    )
+                raise error
             if response.status_code == 204 or not response.content:
                 return {}
             return response.json()
 
         raise AssertionError("unreachable")  # pragma: no cover
+
+    def _log_retry(self, method: str, attempt: int, reason: str, wait: float) -> None:
+        # Never the URL: paths hold event ids and queries hold search text.
+        log.info(
+            "Graph %s attempt %d of %d failed (%s); retrying in %.1fs",
+            method,
+            attempt,
+            self._max_attempts,
+            reason,
+            wait,
+        )
+        self._sleep(wait)
+
+    def _log_give_up(self, method: str, attempt: int, reason: str) -> None:
+        log.warning("Graph %s failed after %d attempts (%s)", method, attempt, reason)
 
 
 def _backoff(attempt: int) -> float:

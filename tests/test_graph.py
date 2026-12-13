@@ -192,8 +192,32 @@ def test_gives_up_after_max_attempts(client: GraphClient, sleep: FakeSleep) -> N
     with pytest.raises(GraphError) as info:
         client.get("/me/events")
     assert info.value.status == 429
-    assert route.call_count == 3
-    assert sleep.waits == [1.0, 1.0]
+    assert route.call_count == 4
+    assert sleep.waits == [1.0, 1.0, 1.0]
+    assert "after 4 attempts" in str(info.value)
+    assert "try again shortly" in str(info.value)
+
+
+@respx.mock
+def test_503s_then_a_timeout_then_success(client: GraphClient, sleep: FakeSleep) -> None:
+    # What a calendarView call hit live (docs/graph-notes.md): a 4th attempt saves it.
+    route = respx.get(EVENTS)
+    route.side_effect = [
+        httpx.Response(503),
+        httpx.Response(503),
+        httpx.ReadTimeout("The read operation timed out"),
+        httpx.Response(200, json={"ok": True}),
+    ]
+    assert client.get("/me/events") == {"ok": True}
+    assert sleep.waits == [1.0, 2.0, 4.0]
+
+
+@respx.mock
+def test_first_try_errors_are_not_called_retried(client: GraphClient) -> None:
+    respx.get(EVENTS).mock(return_value=graph_error(404, "ErrorItemNotFound", "gone"))
+    with pytest.raises(GraphError) as info:
+        client.get("/me/events")
+    assert "attempts" not in str(info.value)
 
 
 @respx.mock
@@ -219,6 +243,59 @@ def test_get_retries_network_errors(client: GraphClient, sleep: FakeSleep) -> No
     route.side_effect = [httpx.ConnectTimeout("timed out"), httpx.Response(200, json={})]
     client.get("/me/events")
     assert route.call_count == 2
+
+
+@respx.mock
+@pytest.mark.parametrize("method", ["GET", "PATCH", "DELETE"])
+def test_idempotent_methods_retry_network_errors_until_attempts_run_out(
+    client: GraphClient, sleep: FakeSleep, method: str
+) -> None:
+    route = respx.route(method=method, url=EVENTS).mock(
+        side_effect=httpx.ReadTimeout("The read operation timed out")
+    )
+    with pytest.raises(GraphError) as info:
+        if method == "PATCH":
+            client.patch("/me/events", {})
+        elif method == "DELETE":
+            client.delete("/me/events")
+        else:
+            client.get("/me/events")
+    assert route.call_count == 4
+    assert sleep.waits == [1.0, 2.0, 4.0]
+    assert "network error after 4 attempts: ReadTimeout" in str(info.value)
+
+
+@respx.mock
+def test_retries_are_logged_without_urls(
+    client: GraphClient, sleep: FakeSleep, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, logger="m365_mcp.graph")
+    route = respx.get(f"{GRAPH_BASE_URL}/me/calendarView")
+    route.side_effect = [
+        httpx.Response(503),
+        httpx.ConnectError("connect failed to graph.microsoft.com"),
+        httpx.Response(200, json={}),
+    ]
+    client.get("/me/calendarView", {"startDateTime": "2026-03-14", "$select": "subject"})
+    retries = [r for r in caplog.records if r.levelno == logging.INFO]
+    assert [r.getMessage() for r in retries] == [
+        "Graph GET attempt 1 of 4 failed (503); retrying in 1.0s",
+        "Graph GET attempt 2 of 4 failed (ConnectError); retrying in 2.0s",
+    ]
+    for text in ("calendarView", "graph.microsoft.com", "?", "startDateTime", "subject"):
+        assert text not in caplog.text
+
+
+@respx.mock
+def test_giving_up_is_a_warning(
+    client: GraphClient, sleep: FakeSleep, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, logger="m365_mcp.graph")
+    respx.get(EVENTS).mock(return_value=httpx.Response(503))
+    with pytest.raises(GraphError):
+        client.get("/me/events")
+    (warning,) = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert warning.getMessage() == "Graph GET failed after 4 attempts (503)"
 
 
 @respx.mock

@@ -229,3 +229,27 @@ events titled `[m365-mcp step11] …` on 2027-01-20:
   wrote nothing. The source's location was unchanged afterwards.
 - Both test events were deleted with the connector, and `calendar_get_event`
   returned "No event with id" for each; nothing titled `[m365-mcp` remained.
+
+Follow-up: a claude.ai chat still told the user an attendee "may have been
+emailed" after `calendar_copy_location`, reading `attendee_count: 1` from
+search/get (the tool itself returned no warning; checked against the same
+event). `attendee_count` and `attendees` in every output now leave out the
+organizer too, so search and get select `organizer`. Read back live: the
+user's two events with only themselves as attendee now show
+`attendee_count: 0`.
+
+## Transient failures (2026-12-13)
+
+From `server.log` during a claude.ai chat, `calendar_search_events`
+(one calendarView GET each):
+
+- 12:28:12: **503** on all 3 attempts (waits 1 s and 2 s): the retries ran
+  out after about 3 s.
+- 12:28:16: 503; the retry took ~29 s and got another 503; the third
+  attempt hit the client's **30 s read timeout** and, being the last,
+  failed. Claude's own retry a moment later worked.
+
+So GET network errors were already retried; the outage outlasted three
+attempts. `graph.py` now makes 4 attempts (waits 1, 2, 4 s) and logs each
+retry at INFO with no URL. The old retry lines were WARNINGs carrying the
+request path (no query string) and, for network errors, the exception text.
