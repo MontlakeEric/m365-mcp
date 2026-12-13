@@ -10,7 +10,7 @@ The design and the build order are in [docs/plan.md](docs/plan.md).
 
 > Status: phase 1 in progress. Tools so far: `calendar_list_categories`,
 > `calendar_search_events`, `calendar_get_event`, `calendar_create_event`,
-> `calendar_update_event`.
+> `calendar_update_event`, `calendar_copy_location`.
 
 ## Requirements
 

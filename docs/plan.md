@@ -1,8 +1,8 @@
 # m365-mcp: phase 1 plan
 
-Status (2026-12-13): steps 1–10 done (step 10 awaiting review); next is step 11
-(`calendar_copy_location`). See "Progress" at the end of §4. Revisions since the plan was
-approved are marked in place (D7 revised, §0.15–§0.17, step 6 and step 10 results).
+Status (2026-12-13): steps 1–11 done (step 11 awaiting review); next is step 12
+(`calendar_update_attendees`). See "Progress" at the end of §4. Revisions since the plan was
+approved are marked in place (D7 revised, §0.15–§0.17, step 6, 10 and 11 results).
 Sources were checked on 2026-12-12 against learn.microsoft.com (Graph v1.0), the MSAL Python
 docs and PyPI, and the MCP Python SDK docs and spec. Anything the docs do not settle is marked
 **UNVERIFIED** and gets checked live before tools rely on it (step 6, or the manual check in
@@ -342,6 +342,7 @@ m365-mcp/
       test_tools.py         # search + get, error mapping
       test_create.py        # create, duplicate check, tool descriptions
       test_update.py        # update rules, occurrences/series, location guard, categories
+      test_copy_location.py # raw copy, recurring targets, guard, description
 ```
 
 - **Module loading:** `server.py` imports `m365_mcp.modules.<name>` for each enabled name with
@@ -493,7 +494,17 @@ come back as `ToolError` with Graph's code and message.
   unchanged (`locationUri`, `locationType`, `uniqueId`, `uniqueIdType` included). It never
   round-trips through the `Location` model, which drops those fields; the spike proved only the
   raw copy.
-- **Output:** `{target: EventSummary, copied: Location}`.
+- **Output:** `{target: EventSummary, copied: Location}`. **Revised in step 11:** `{scope,
+  copied: bool, location: Location, target: EventSummary, warnings}`, like `UpdateResult`:
+  `scope` is `event` / `occurrence` / `series` (D7: an occurrence id changes only that
+  occurrence, a series master id the whole series), `copied` is false when the target already
+  had exactly that location (nothing written). The source is read with `$select=subject,location`
+  only. A target whose location has an address/coordinates is refused unless
+  `replace_structured_location`; the source and target can't be the same event; a source with
+  no location is refused; attendees (other than the organizer) get the same warning as update.
+  The description prefers it over retyping or the connector's `outlook_update_event`, and
+  carries the time zone and conventions (`with_user_context`), since conventions cover
+  locations.
 - **Description:** "Copy the full location (name, address, coordinates and Outlook's place link)
   from one event to another, so it shows the same place card with directions. Use it to reuse a
   place Outlook resolved before; for a new place, pass a name and full address to
@@ -623,6 +634,10 @@ come back as `ToolError` with Graph's code and message.
 11. **Copy location.** `calendar_copy_location`, copying the raw Graph location object (§3.6).
     Live test source: your "Pickle at the Palms" event on 9 Nov 2026, the one of 19 with a
     structured location.
+    *Results (2026-12-13), details in `docs/graph-notes.md`:* PATCHing the raw object copied
+    all seven `location` fields exactly onto a single event, one occurrence (only that one
+    changed, and became an exception) and a series master (every occurrence took it). A repeat
+    copy wrote nothing, and the source was unchanged.
 12. **Attendees.** `calendar_update_attendees` (allowlist, organizer check, merge, attendees-only
     PATCH; single events and series masters only, occurrence/exception ids refused with the
     series master id, per D7). Unit tests for every merge case. *You:* put an address you control on the allowlist and
@@ -647,8 +662,9 @@ I stop after each for your review.
 | 7 Models + convert | `0428f31` |
 | 8 Search + get | `19ceeae`, `c01d355` |
 | 9 Create | `40b1ef1`, `536007b`, `80f0042` |
-| 10 Update | `6c5ffdf`; `reset_exceptions` guard in the next commit (awaiting review; test series cleaned up) |
-| 11–13 | not started |
+| 10 Update | `6c5ffdf`, `bd9b76b`, `09c4a92` |
+| 11 Copy location | this commit (awaiting review; test events cleaned up) |
+| 12–13 | not started |
 
 ## 5. Deferred (not phase 1)
 

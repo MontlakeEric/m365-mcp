@@ -21,6 +21,7 @@ from m365_mcp.modules.calendar.convert import ConversionError
 from m365_mcp.modules.calendar.models import (
     BodyLines,
     CategoryList,
+    CopyLocationResult,
     CreateResult,
     EventDetail,
     EventSummary,
@@ -101,6 +102,21 @@ UPDATE_DESCRIPTION = (
     "attendees. If the event already has attendees, every change emails them an update, so "
     "make all edits before inviting people. It won't replace an address/coordinates location "
     "with a name only unless replace_structured_location is true."
+)
+
+COPY_LOCATION_DESCRIPTION = (
+    "Copy the full location (name, address, coordinates and Outlook's place link) from one "
+    "event to another, so the target shows the same place card with directions. Prefer this "
+    "over retyping a location or copying it with the Microsoft 365 connector's "
+    "outlook_update_event: only this copies every field exactly, including Outlook's place "
+    "link. Use it to reuse a place Outlook resolved before; for a new place, give a name and "
+    "full street address to calendar_create_event or calendar_update_event instead. Find a "
+    "source with calendar_search_events and has_structured_location: true; the source is only "
+    "read. For a recurring target, pass an occurrence's own id to change just that "
+    "occurrence, or its series_master_id to change the whole series (occurrences changed on "
+    "their own keep those changes). It won't replace a target location that has an address "
+    "or coordinates unless replace_structured_location is true. If the target has attendees, "
+    "changing it emails them an update."
 )
 
 
@@ -374,6 +390,38 @@ def register_tools(server: MCPServer, context: ModuleContext) -> None:
             body_lines=body_lines,
         )
         return service.update_event(graph, settings, event_id, update)
+
+    @server.tool(
+        name="calendar_copy_location",
+        title="Copy a location between events",
+        annotations=UPDATES,
+        description=with_user_context(COPY_LOCATION_DESCRIPTION, settings),
+    )
+    @_tool_errors
+    def calendar_copy_location(
+        source_event_id: Annotated[
+            str, Field(description="The event whose location to copy (only read).")
+        ],
+        target_event_id: Annotated[
+            str,
+            Field(
+                description=(
+                    "The event to change: a single event, an occurrence's own id (only that "
+                    "occurrence) or a series_master_id (the whole series)."
+                )
+            ),
+        ],
+        replace_structured_location: Annotated[
+            bool,
+            Field(description="Allow replacing a target location that has an address/coordinates."),
+        ] = False,
+    ) -> CopyLocationResult:
+        return service.copy_location(
+            graph,
+            source_event_id,
+            target_event_id,
+            replace_structured_location=replace_structured_location,
+        )
 
     @server.tool(
         name="calendar_get_event",

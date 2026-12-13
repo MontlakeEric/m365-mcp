@@ -209,3 +209,23 @@ matched `organizer.emailAddress.address` exactly). Updating such an event
 sent no update email, so `calendar_update_event` reads `organizer` and warns
 about attendee updates only for attendees other than the organizer
 (addresses compared case-insensitively).
+
+## Copying a location with PATCH (step 11, 2026-12-13)
+
+`calendar_copy_location` from the real resolved event of 9 Nov 2026 (read
+with `$select=subject,location` only; values not recorded here) to test
+events titled `[m365-mcp step11] …` on 2027-01-20:
+
+- **PATCH works like the spike's POST.** Sending the source's `location`
+  object as-is gave a target `location` identical in all seven fields
+  (`displayName`, `locationType`, `uniqueId`, `uniqueIdType`, `locationUri`,
+  `address`, `coordinates`), compared as raw Graph JSON.
+- **One occurrence as the target** (2nd of a 3-week series): only that
+  occurrence took the location and became an exception; the other
+  occurrences and the master kept no location.
+- **The series master as the target:** the master and every occurrence,
+  that exception included, then had the identical location.
+- A second copy to the same target found the location already identical and
+  wrote nothing. The source's location was unchanged afterwards.
+- Both test events were deleted with the connector, and `calendar_get_event`
+  returned "No event with id" for each; nothing titled `[m365-mcp` remained.

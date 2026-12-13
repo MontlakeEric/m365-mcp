@@ -476,5 +476,9 @@ async def test_read_only_tools_do_not_repeat_conventions(
     path.write_text(SETTINGS + f'conventions = """\n{CONVENTIONS}\n"""\n', encoding="utf-8")
     async with Client(build_server(load_settings(path), graph)) as client:
         for tool in (await client.list_tools()).tools:
-            if tool.name not in {"calendar_create_event", "calendar_update_event"}:
+            if tool.name not in {
+                "calendar_copy_location",
+                "calendar_create_event",
+                "calendar_update_event",
+            }:
                 assert "pottery" not in (tool.description or "")

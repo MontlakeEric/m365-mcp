@@ -24,6 +24,7 @@ from m365_mcp.modules.calendar.convert import (
 )
 from m365_mcp.modules.calendar.models import (
     Category,
+    CopyLocationResult,
     CreateResult,
     EventDetail,
     EventSummary,
@@ -428,13 +429,17 @@ def update_event(
         )
 
     patched = graph.patch(f"/me/events/{quote(current['id'], safe='')}", patch)
-    if current.get("isOrganizer") and (others := _other_attendees(current)):
-        warnings.append(
-            f"The event has {others} attendee(s) besides you; Outlook emailed them an update."
-        )
+    if warning := _attendee_warning(current):
+        warnings.append(warning)
     # Read it back so times come in the user's zone, like every other tool.
     detail = get_event(graph, patched.get("id") or current["id"])
     return UpdateResult(scope=scope, changed=changed, event=detail, warnings=warnings)
+
+
+def _attendee_warning(event: dict[str, Any]) -> str | None:
+    if event.get("isOrganizer") and (others := _other_attendees(event)):
+        return f"The event has {others} attendee(s) besides you; Outlook emailed them an update."
+    return None
 
 
 def _other_attendees(event: dict[str, Any]) -> int:
@@ -564,3 +569,62 @@ def _category_patch(
             + ". Use calendar_list_categories for the exact names."
         )
     return None if categories == existing else categories
+
+
+# -- copy location ------------------------------------------------------------------
+
+
+def copy_location(
+    graph: GraphClient,
+    source_id: str,
+    target_id: str,
+    *,
+    replace_structured_location: bool = False,
+) -> CopyLocationResult:
+    """PATCH the target with the source's raw Graph ``location``, unchanged.
+
+    The raw object keeps ``locationUri``, ``locationType``, ``uniqueId`` and
+    ``uniqueIdType``, which the Location model drops; copying it whole is what
+    reproduces Outlook's place card (docs/graph-notes.md). The source is only
+    read. Target ids follow D7 (revised): an occurrence id changes only that
+    occurrence, a series master id the whole series.
+    """
+    if source_id.strip() == target_id.strip():
+        raise ServiceError("source_event_id and target_event_id are the same event.")
+    source = _get_raw_event(graph, source_id, "subject,location")
+    raw = source.get("location")
+    copied = location_from_graph(raw)
+    if raw is None or copied is None:
+        raise ServiceError(f"The source event {source.get('subject')!r} has no location to copy.")
+    target = _get_raw_event(graph, target_id, DETAIL_FIELDS)
+    scope = _SCOPES.get(target.get("type") or "", "event")
+    warnings: list[str] = []
+
+    if target.get("location") == raw:
+        warnings.append("The target already has exactly this location; nothing was written.")
+        return CopyLocationResult(
+            scope=scope,
+            copied=False,
+            location=copied,
+            target=summary_from_graph(target),
+            warnings=warnings,
+        )
+    existing = location_from_graph(target.get("location"))
+    if existing is not None and existing.is_structured and not replace_structured_location:
+        raise ServiceError(
+            f"The target's location {existing.display_name!r} already has an address or "
+            f"coordinates, and copying would replace it with {copied.display_name!r}. Pass "
+            "replace_structured_location: true if the user wants it replaced."
+        )
+
+    patched = graph.patch(f"/me/events/{quote(target['id'], safe='')}", {"location": raw})
+    if warning := _attendee_warning(target):
+        warnings.append(warning)
+    after = _get_raw_event(graph, patched.get("id") or target["id"], SUMMARY_FIELDS)
+    return CopyLocationResult(
+        scope=scope,
+        copied=True,
+        location=copied,
+        target=summary_from_graph(after),
+        warnings=warnings,
+    )

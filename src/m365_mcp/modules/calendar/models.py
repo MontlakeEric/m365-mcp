@@ -449,3 +449,18 @@ class UpdateResult(BaseModel):
     )
     event: EventDetail = Field(description="The event as it is now.")
     warnings: list[str]
+
+
+class CopyLocationResult(BaseModel):
+    scope: UpdateScope = Field(
+        description=(
+            "What was changed: 'event', 'occurrence' (only this occurrence) or 'series' "
+            "(every occurrence)."
+        )
+    )
+    copied: bool = Field(
+        description="False if the target already had exactly this location (nothing written)."
+    )
+    location: Location = Field(description="The location copied from the source.")
+    target: EventSummary = Field(description="The target event as it is now.")
+    warnings: list[str]
