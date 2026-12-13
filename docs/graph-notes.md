@@ -293,3 +293,17 @@ exceptions its result warns with the count.
 
 All test events were deleted with the connector; a search for `[m365-mcp`
 over Jan–Mar 2027 found nothing.
+
+## Live smoke test (step 13, 2026-12-13)
+
+`scripts/smoke.py`, run by the user against the real mailbox with the real
+tools (in-process through `mcp.Client`): **20 passed, 0 failed**. The 20
+checks: preflight (1), create with defaults, structured location, body and
+duplicate refusal (6), all-day → timed (2), `calendar_copy_location` from a
+smoke-created source, repeat and source unchanged (3), series creation, one
+occurrence moved and the series time-change guard with and without
+`reset_exceptions` (6), and cleanup read-back (2). It confirms on live Graph
+what step 10 found: an occurrence edit becomes an exception, a series
+time change is refused while one exists and resets it when allowed. Every
+`[m365-mcp smoke]` event was deleted and read back as gone; none were left
+in March 2027. Nobody was invited.

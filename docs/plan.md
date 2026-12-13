@@ -1,7 +1,7 @@
 # m365-mcp: phase 1 plan
 
-Status (2026-12-13): steps 1–12 done; step 13 (smoke test + README) is committed and
-waits for your live smoke run. See "Progress" at the end of §4. Revisions since the plan was
+Status (2026-12-13): phase 1 complete. Steps 1–13 are done, and the live smoke test
+passed (20 of 20 checks; `docs/graph-notes.md`). See "Progress" at the end of §4. Revisions since the plan was
 approved are marked in place (D7 revised, §0.15–§0.17, step 6, 10 and 11 results).
 Sources were checked on 2026-12-12 against learn.microsoft.com (Graph v1.0), the MSAL Python
 docs and PyPI, and the MCP Python SDK docs and spec. Anything the docs do not settle is marked
@@ -719,6 +719,8 @@ come back as `ToolError` with Graph's code and message.
     `smoke.py cleanup` removes leftovers. It sets logging to WARNING before the server is
     built, so no request lines are printed. The README is rewritten for setting up from
     scratch. *You:* run it live and send the output.
+    *Live run (2026-12-13):* 20 checks, 20 passed, 0 failed, including the series and
+    guard checks; cleanup left no smoke events (`graph-notes.md`).
 
 Each step lands with `pytest`, `ruff check`, `ruff format --check` and `deptry .` all passing;
 I stop after each for your review.
@@ -739,7 +741,7 @@ I stop after each for your review.
 | 10 Update | `6c5ffdf`, `bd9b76b`, `09c4a92` |
 | 11 Copy location | `e355e66`; follow-ups `a9f21c0`, `362e6ea` (attendees without the organizer, `EventDetail.organizer`, Graph retries: 4 attempts within a 45 s deadline) |
 | 12 Attendees | `2aed7d2`, `35bfc8c` (manual invite check, per-exception email warning) |
-| 13 Smoke + README | (this commit; live smoke run pending) |
+| 13 Smoke + README | `4e98edb`; live run recorded (this commit): 20/20 passed |
 
 ## 5. Deferred (not phase 1)
 

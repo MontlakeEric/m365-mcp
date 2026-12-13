@@ -270,8 +270,8 @@ It creates only events titled `[m365-mcp smoke] …` in March 2027 (shown as
 free, no reminder, no attendees, so nobody is emailed), exercises create,
 duplicate refusal, all-day to timed, copying a location, changing one
 occurrence and the series time-change guard, reads back every change, then
-deletes what it created and confirms they're gone. It prints PASS/FAIL per
-check and counts, never your events' contents. If a run is interrupted,
+deletes what it created and confirms they're gone. It prints PASS/FAIL for
+each of its 20 checks and counts, never your events' contents. If a run is interrupted,
 `uv run python scripts/smoke.py cleanup` deletes any leftover smoke events.
 
 ## Known limits
