@@ -43,7 +43,7 @@ SUMMARY_FIELDS = (
     "id,subject,start,end,isAllDay,location,categories,isReminderOn,"
     "reminderMinutesBeforeStart,showAs,type,seriesMasterId,attendees,webLink"
 )
-DETAIL_FIELDS = SUMMARY_FIELDS + ",body,recurrence,isOrganizer"
+DETAIL_FIELDS = SUMMARY_FIELDS + ",body,recurrence,isOrganizer,organizer"
 
 # Graph's answers for an id that isn't (or is no longer) on the calendar. A
 # deleted event's immutable id gets 400 RequestBroker--ParseUri, not 404
@@ -428,14 +428,31 @@ def update_event(
         )
 
     patched = graph.patch(f"/me/events/{quote(current['id'], safe='')}", patch)
-    attendees = current.get("attendees") or []
-    if attendees and current.get("isOrganizer"):
+    if current.get("isOrganizer") and (others := _other_attendees(current)):
         warnings.append(
-            f"The event has {len(attendees)} attendee(s); Outlook emailed them an update."
+            f"The event has {others} attendee(s) besides you; Outlook emailed them an update."
         )
     # Read it back so times come in the user's zone, like every other tool.
     detail = get_event(graph, patched.get("id") or current["id"])
     return UpdateResult(scope=scope, changed=changed, event=detail, warnings=warnings)
+
+
+def _other_attendees(event: dict[str, Any]) -> int:
+    """Attendees other than the organizer, who gets no update email.
+
+    The connector's outlook_create_event lists the organizer as an attendee
+    (seen live), so counting every attendee warned about emails nobody got.
+    """
+    organizer = _address((event.get("organizer") or {}).get("emailAddress"))
+    return sum(
+        1
+        for attendee in event.get("attendees") or []
+        if not organizer or _address(attendee.get("emailAddress")) != organizer
+    )
+
+
+def _address(email: dict[str, Any] | None) -> str:
+    return ((email or {}).get("address") or "").strip().casefold()
 
 
 def _time_patch(settings: CalendarSettings, update: EventUpdate) -> dict[str, Any]:

@@ -516,13 +516,54 @@ ATTENDEE = {
 }
 
 
+ORGANIZER = {"emailAddress": {"name": "Sam Example", "address": "sam@example.com"}}
+# The connector's outlook_create_event lists the organizer as an attendee (seen live).
+ORGANIZER_AS_ATTENDEE = {
+    "emailAddress": {"name": "Sam Example", "address": "Sam@Example.com"},
+    "type": "required",
+    "status": {"response": "none"},
+}
+
+
 @pytest.mark.anyio
 @respx.mock
 async def test_attendees_get_an_update_warning(settings: Settings, graph: GraphClient) -> None:
-    fake = FakeGraph(graph_event(attendees=[ATTENDEE]))
+    fake = FakeGraph(graph_event(organizer=ORGANIZER, attendees=[ORGANIZER_AS_ATTENDEE, ATTENDEE]))
     out = ok(await update(settings, graph, subject="Pottery Class 4"))
     assert "attendees" not in fake.sent
-    assert out["warnings"] == ["The event has 1 attendee(s); Outlook emailed them an update."]
+    assert out["warnings"] == [
+        "The event has 1 attendee(s) besides you; Outlook emailed them an update."
+    ]
+
+
+@pytest.mark.anyio
+@respx.mock
+async def test_no_warning_when_the_only_attendee_is_the_organizer(
+    settings: Settings, graph: GraphClient
+) -> None:
+    FakeGraph(graph_event(organizer=ORGANIZER, attendees=[ORGANIZER_AS_ATTENDEE]))
+    out = ok(await update(settings, graph, reminder_minutes=5))
+    assert out["warnings"] == []
+
+
+@pytest.mark.anyio
+@respx.mock
+async def test_without_an_organizer_address_every_attendee_counts(
+    settings: Settings, graph: GraphClient
+) -> None:
+    FakeGraph(graph_event(attendees=[ORGANIZER_AS_ATTENDEE, ATTENDEE]))
+    out = ok(await update(settings, graph, show_as="free"))
+    assert out["warnings"] == [
+        "The event has 2 attendee(s) besides you; Outlook emailed them an update."
+    ]
+
+
+@pytest.mark.anyio
+@respx.mock
+async def test_the_organizer_is_read(settings: Settings, graph: GraphClient) -> None:
+    fake = FakeGraph(graph_event())
+    ok(await update(settings, graph, show_as="free"))
+    assert "organizer" in fake.get.calls[0].request.url.params["$select"].split(",")
 
 
 @pytest.mark.anyio

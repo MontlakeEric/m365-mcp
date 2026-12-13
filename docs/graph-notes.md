@@ -200,3 +200,12 @@ connector:
   empty afterwards. On the now-clean series, a time change without the flag
   went through with no warning. The series was deleted with the connector,
   and nothing titled `[m365-mcp` remained.
+
+## The organizer as an attendee (2026-12-13)
+
+Events made with the connector's `outlook_create_event` list the organizer
+in `attendees` too (checked on a real event: one attendee, whose address
+matched `organizer.emailAddress.address` exactly). Updating such an event
+sent no update email, so `calendar_update_event` reads `organizer` and warns
+about attendee updates only for attendees other than the organizer
+(addresses compared case-insensitively).
