@@ -91,9 +91,10 @@ UPDATE_DESCRIPTION = (
     "location or categories), or its series_master_id to change the whole series; the result's "
     "scope says which was changed. A whole series can move to another time of day but not to "
     "other dates, and its recurrence pattern can't be changed. Changing a whole series' time "
-    "resets every occurrence that was moved, changed or deleted on its own (deleted ones come "
-    "back), so if the series has any, tell the user and confirm first. To delete a single "
-    "occurrence, use the Microsoft 365 connector's outlook_delete_event with the "
+    "would undo every occurrence that was moved, changed or deleted on its own (deleted ones "
+    "come back), so if the series has any, the tool changes nothing and lists them: show the "
+    "user that list and, only if they confirm, retry with reset_exceptions: true. To delete "
+    "a single occurrence, use the Microsoft 365 connector's outlook_delete_event with the "
     "occurrence's id. "
     "categories replaces the list; add_categories and remove_categories edit it. body_lines "
     "replaces the whole body (one fact per line, no HTML). This tool never adds or removes "
@@ -322,6 +323,15 @@ def register_tools(server: MCPServer, context: ModuleContext) -> None:
                 )
             ),
         ] = False,
+        reset_exceptions: Annotated[
+            bool,
+            Field(
+                description=(
+                    "Series time changes only: allow undoing occurrences moved, changed or "
+                    "deleted on their own. Only after the user confirmed the listed ones."
+                )
+            ),
+        ] = False,
         categories: Annotated[
             list[str] | None,
             Field(description="Replaces the category list; [] for none."),
@@ -354,6 +364,7 @@ def register_tools(server: MCPServer, context: ModuleContext) -> None:
             end_date=end_date,
             location=location,
             replace_structured_location=replace_structured_location,
+            reset_exceptions=reset_exceptions,
             categories=categories,
             add_categories=add_categories,
             remove_categories=remove_categories,

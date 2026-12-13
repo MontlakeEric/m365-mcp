@@ -249,6 +249,7 @@ class EventUpdate(_Input):
     end_date: date | None = None
     location: LocationInput | None = None
     replace_structured_location: bool = False
+    reset_exceptions: bool = False
     categories: list[str] | None = None
     add_categories: list[str] | None = None
     remove_categories: list[str] | None = None
@@ -304,6 +305,10 @@ class EventUpdate(_Input):
             raise ValueError("give reminder_minutes or reminder_off, not both")
         if self.replace_structured_location and self.location is None:
             raise ValueError("replace_structured_location needs a new location")
+        if self.reset_exceptions and not self.changes_time:
+            raise ValueError(
+                "reset_exceptions is only for changing a series' time; give the new start and end"
+            )
         if not self.changes_anything:
             raise ValueError("nothing to change: give at least one field to update")
         return self

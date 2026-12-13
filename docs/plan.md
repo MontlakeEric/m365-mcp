@@ -18,7 +18,7 @@ step 12 for invitations).
 | D4 | Bodies: tools take `body_lines: list[str]`. The server renders them in the format from your local settings (one fact per line, 11pt, no blank lines). Claude decides the content. Titles are entirely Claude's, with no templating. |
 | D5 | The MCP SDK version is pinned exactly in `pyproject.toml`. |
 | D6 | Duplicate protection has two layers: Graph's `transactionId` on create (covers retries of one call; the docs show no better mechanism), plus a pre-create check for an existing event with the same subject and start, which returns a warning and the existing id instead of creating, unless `allow_duplicate` is set. |
-| D7 | Recurrence in phase 1 means creating a series; a series' recurrence pattern can't be edited. **Revised 2026-12-12:** `calendar_update_event` accepts occurrence (and exception) ids: a PATCH to one changes only that occurrence, which Graph turns into an exception (move one, change its show-as, location or categories). `series_master_id` changes the whole series. `calendar_update_attendees` stays limited to single events and series masters. Deleting one occurrence stays with the connector (`outlook_delete_event` on the occurrence id). **Step 10 (2026-12-13):** a series can change its time of day but not its dates (that would change the pattern), and changing its time resets every exception and brings back deleted occurrences (seen live), so the tool warns. |
+| D7 | Recurrence in phase 1 means creating a series; a series' recurrence pattern can't be edited. **Revised 2026-12-12:** `calendar_update_event` accepts occurrence (and exception) ids: a PATCH to one changes only that occurrence, which Graph turns into an exception (move one, change its show-as, location or categories). `series_master_id` changes the whole series. `calendar_update_attendees` stays limited to single events and series masters. Deleting one occurrence stays with the connector (`outlook_delete_event` on the occurrence id). **Step 10 (2026-12-13):** a series can change its time of day but not its dates (that would change the pattern), and changing its time resets every exception and brings back deleted occurrences (seen live). **Revised after review:** before a series time change the tool reads the master's `cancelledOccurrences` and `exceptionOccurrences`; if there are any, it refuses and lists them unless `reset_exceptions: true` (same pattern as `allow_duplicate`). Show-as, location and category changes don't reset them (seen live), so they aren't guarded. |
 | D8 | Invitations get their own tool, `calendar_update_attendees`. It adds and removes specific people, only from an allowlist in your local settings, and its description tells Claude to confirm recipients first and to always use it for invitations, never the connector's attendee fields. |
 
 ---
@@ -471,8 +471,10 @@ come back as `ToolError` with Graph's code and message.
 - **Also in step 10:** times change as a whole (both `start` and `end`, or `start_date`
   with an optional `end_date`); `is_all_day` is implied by which are given, and a lone
   `is_all_day` or `end` is refused before reaching Graph. A series master's start must stay on
-  its current date; changing its time adds a warning that its one-off changes were reset
-  (graph-notes). The PATCH response's id is used for the read-back.
+  its current date. Changing its time is refused, listing the dates of moved/changed and
+  deleted occurrences that would be undone, unless `reset_exceptions: true` (then the
+  result warns with the same list); a series without them changes silently (graph-notes).
+  The PATCH response's id is used for the read-back.
 - **Description:** "Change fields on an existing event on your own calendar; anything you leave
   out stays as it is. Handles turning an all-day placeholder into a timed event: just pass the new
   start and end. For a recurring event, pass an occurrence's own id to change just that one
@@ -614,6 +616,10 @@ come back as `ToolError` with Graph's code and message.
     exception lost its changes and the deleted occurrence came back. The tool now warns about
     this in its description and result. The search description still matches; it now names
     `calendar_update_event`.
+    *After review (2026-12-13):* warning after the fact became a guard with
+    `reset_exceptions`. Checked live on a second test series: the guard finds moved and
+    deleted occurrences in one GET, refuses without writing, and proceeds with the flag; a
+    series-wide show-as, location or category change leaves one-off changes alone.
 11. **Copy location.** `calendar_copy_location`, copying the raw Graph location object (§3.6).
     Live test source: your "Pickle at the Palms" event on 9 Nov 2026, the one of 19 with a
     structured location.
@@ -641,7 +647,7 @@ I stop after each for your review.
 | 7 Models + convert | `0428f31` |
 | 8 Search + get | `19ceeae`, `c01d355` |
 | 9 Create | `40b1ef1`, `536007b`, `80f0042` |
-| 10 Update | this commit (awaiting review; test series cleaned up) |
+| 10 Update | `6c5ffdf`; `reset_exceptions` guard in the next commit (awaiting review; test series cleaned up) |
 | 11–13 | not started |
 
 ## 5. Deferred (not phase 1)

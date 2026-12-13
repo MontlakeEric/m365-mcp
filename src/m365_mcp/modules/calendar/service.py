@@ -19,6 +19,7 @@ from m365_mcp.modules.calendar.convert import (
     recurrence_to_graph,
     render_body,
     summary_from_graph,
+    time_from_graph,
     timed_range,
 )
 from m365_mcp.modules.calendar.models import (
@@ -363,13 +364,19 @@ def update_event(
     if update.changes_time:
         if scope == "series":
             _refuse_series_date_change(current, settings, update)
-            # Seen live (docs/graph-notes.md): Exchange drops the series' exceptions
-            # and brings back deleted occurrences when the master's time changes.
-            warnings.append(
-                "Changing the whole series' time reset every occurrence that had been moved, "
-                "changed or deleted on its own: they are back on the series' schedule with "
-                "the series' values."
-            )
+            if lost := series_one_offs(graph, settings, current["id"]):
+                if not update.reset_exceptions:
+                    raise ServiceError(
+                        f"{current['id']!r} is a recurring series with occurrences changed "
+                        "or deleted on their own. Changing the series' time would undo them "
+                        "all: every occurrence goes back to the series' schedule and values, "
+                        f"and deleted ones come back. Would be lost: {'; '.join(lost)}. "
+                        "Nothing was changed. Show the user this list, and only if they "
+                        "confirm, call again with reset_exceptions: true."
+                    )
+                warnings.append(
+                    "Reset the series' one-off changes, as asked: " + "; ".join(lost) + "."
+                )
         patch |= _time_patch(settings, update)
         changed.append("time")
 
@@ -441,6 +448,45 @@ def _time_patch(settings: CalendarSettings, update: EventUpdate) -> dict[str, An
     assert update.start is not None and update.end is not None  # EventUpdate guarantees it
     start, end = timed_range(update.start, update.end, settings.time_zone)
     return {"isAllDay": False, "start": start, "end": end}
+
+
+def series_one_offs(graph: GraphClient, settings: CalendarSettings, master_id: str) -> list[str]:
+    """What a series' time change would undo: its exceptions and cancelled occurrences.
+
+    Seen live (docs/graph-notes.md): changing a series master's time puts every
+    exception back on the schedule and brings cancelled occurrences back, while
+    show-as, location and category changes leave them alone. One GET on the
+    master: ``cancelledOccurrences`` holds ``OID.<master id>.<YYYY-MM-DD>`` per
+    cancelled date, and the expanded ``exceptionOccurrences`` take the outer
+    ``$select`` (they ignore a nested one), so ``originalStart`` goes there.
+    """
+    master = graph.get(
+        f"/me/events/{quote(master_id, safe='')}",
+        {
+            "$select": "isAllDay,start,originalStart,cancelledOccurrences",
+            "$expand": "exceptionOccurrences",
+        },
+    )
+    zone = ZoneInfo(settings.time_zone)
+    all_day = bool(master.get("isAllDay"))
+    moved: list[tuple[str, str]] = []
+    for exception in master.get("exceptionOccurrences") or []:
+        now = time_from_graph(exception["start"]).date_time
+        now = now[:10] if all_day else now
+        original = exception.get("originalStart")
+        if original:
+            when = datetime.fromisoformat(original).astimezone(zone)
+            was = when.date().isoformat() if all_day else when.strftime("%Y-%m-%d %H:%M")
+        else:
+            was = "unknown date"
+        now = now.replace("T", " ")
+        detail = f"{was} (changed on its own)" if now == was else f"{was} (moved to {now})"
+        moved.append((was, f"occurrence of {detail}"))
+    cancelled = [
+        (value.rsplit(".", 1)[-1], f"deleted occurrence of {value.rsplit('.', 1)[-1]}")
+        for value in master.get("cancelledOccurrences") or []
+    ]
+    return [text for _, text in sorted(moved + cancelled)]
 
 
 def _refuse_series_date_change(

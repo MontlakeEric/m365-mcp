@@ -154,10 +154,49 @@ reminder, no attendees), each result confirmed with `calendar_search_events`:
   back to an ordinary occurrence on 27 Jan with the series' values (free, not
   tentative), and the deleted 3 Feb occurrence came back. All four
   occurrences kept their earlier ids. Exchange does this to all one-off
-  changes when a series' time changes; `calendar_update_event` warns in its
-  description and result. Whether other master edits (show-as, location,
-  categories) also reset exceptions is **UNVERIFIED**.
+  changes when a series' time changes; see the next section for how
+  `calendar_update_event` guards against it.
 - **Connector `outlook_delete_event` on the master id** removed the whole
   series: nothing titled `[m365-mcp` was left in calendarView for two years
   from today, and `calendar_get_event` on the master id returned "No event
   with id".
+
+### Detecting one-off changes, and which series edits reset them (2026-12-13)
+
+On a second test series (`[m365-mcp step10b] series`, same pattern), with
+27 Jan moved to 28 Jan 10:00 + tentative and 3 Feb deleted with the
+connector:
+
+- **One GET on the master finds both:**
+  `GET /me/events/{master}?$select=…,cancelledOccurrences,originalStart&$expand=exceptionOccurrences`.
+  Both are v1.0 per the docs (`cancelledOccurrences` needs `$select`;
+  `exceptionOccurrences` is a relationship that needs `$expand`; both only on
+  a series master).
+  - `cancelledOccurrences` holds one string per deleted occurrence,
+    `OID.<master id>.2027-02-03`: the original date, no time. It was `[]`
+    before the delete and again after a reset.
+  - The expanded exceptions **take the outer `$select`**: a nested
+    `exceptionOccurrences($select=…)` came back with `end` and
+    `originalStart` null, and with no nested `$select` they had exactly the
+    outer fields. So `originalStart` goes in the outer `$select` (the master
+    has none of its own).
+  - `originalStart` is a DateTimeOffset in the `Prefer: outlook.timezone`
+    zone, e.g. `2027-01-27T09:00:00-08:00`; the exception's `start` is its
+    new time.
+- **Series-wide `showAs`, `location` and `categories` don't reset
+  anything** (each PATCHed separately on the master, then read back): the
+  exception kept its move and `tentative`, the cancellation stayed, and the
+  other occurrences took the new value. The location and categories also
+  reached the exception, whose own changes didn't include them. Only a
+  time change resets. Subject, body and reminder changes on a master are
+  still **UNVERIFIED**.
+- A category name that isn't in the master list was stored on the events
+  and **not** added to the master list.
+- **The guard, live:** a series time change without `reset_exceptions` was
+  refused, listing "occurrence of 2027-01-27 09:00 (moved to 2027-01-28
+  10:00); deleted occurrence of 2027-02-03", and a read-back showed nothing
+  changed. With `reset_exceptions: true` it went through with a warning
+  listing the same two, and `cancelledOccurrences` and the exceptions were
+  empty afterwards. On the now-clean series, a time change without the flag
+  went through with no warning. The series was deleted with the connector,
+  and nothing titled `[m365-mcp` remained.

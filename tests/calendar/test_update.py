@@ -85,8 +85,14 @@ ALL_DAY = {
 class FakeGraph:
     """One stored event: GET returns it, PATCH merges into it and records the body."""
 
-    def __init__(self, event: dict[str, Any], patched_id: str | None = None) -> None:
+    def __init__(
+        self,
+        event: dict[str, Any],
+        patched_id: str | None = None,
+        one_offs: dict[str, Any] | None = None,
+    ) -> None:
         self.event = event
+        self.one_offs = one_offs or {"cancelledOccurrences": []}
         self.patched_id = patched_id
         url = f"{EVENTS_URL}/{event['id']}"
         self.get = respx.get(url__startswith=f"{EVENTS_URL}/").mock(side_effect=self._get)
@@ -96,6 +102,8 @@ class FakeGraph:
         )
 
     def _get(self, request: httpx.Request) -> httpx.Response:
+        if "$expand" in request.url.params:  # the series guard's read
+            return httpx.Response(200, json=self.event | self.one_offs)
         return httpx.Response(200, json=self.event)
 
     def _patch(self, request: httpx.Request) -> httpx.Response:
@@ -261,34 +269,112 @@ async def test_occurrence_changes_only_itself(
     assert out["event"]["series_master_id"] == "master-id"
 
 
+SERIES_TIME = {
+    "event_id": "master-id",
+    "start": {"date_time": "2026-03-14T10:00"},
+    "end": {"date_time": "2026-03-14T12:00"},
+}
+
+# As Graph returned them live (docs/graph-notes.md): exceptions take the outer
+# $select, originalStart has an offset, cancelled dates are OID.<master>.<date>.
+ONE_OFFS = {
+    "cancelledOccurrences": ["OID.master-id.2026-03-28"],
+    "exceptionOccurrences": [
+        {
+            "id": "exception-1",
+            "type": "exception",
+            "start": {"dateTime": "2026-03-22T10:00:00.0000000", "timeZone": LA},
+            "originalStart": "2026-03-21T09:00:00-07:00",
+        },
+        {
+            "id": "exception-2",
+            "type": "exception",
+            "start": {"dateTime": "2026-04-04T09:00:00.0000000", "timeZone": LA},
+            "originalStart": "2026-04-04T09:00:00-07:00",
+        },
+    ],
+}
+
+
+def guard_calls(fake: FakeGraph) -> list[httpx.Request]:
+    return [call.request for call in fake.get.calls if "$expand" in call.request.url.params]
+
+
 @pytest.mark.anyio
 @respx.mock
-async def test_series_can_change_its_time_of_day(settings: Settings, graph: GraphClient) -> None:
+async def test_series_time_change_without_one_offs(settings: Settings, graph: GraphClient) -> None:
     fake = FakeGraph(graph_event("master-id", type="seriesMaster"))
-    out = ok(
-        await update(
-            settings,
-            graph,
-            event_id="master-id",
-            start={"date_time": "2026-03-14T10:00"},
-            end={"date_time": "2026-03-14T12:00"},
-        )
-    )
+    out = ok(await update(settings, graph, **SERIES_TIME))
     assert fake.sent["start"] == {"dateTime": "2026-03-14T10:00:00", "timeZone": LA}
     assert out["scope"] == "series"
-    (warning,) = out["warnings"]
-    assert "reset every occurrence" in warning
+    assert out["warnings"] == []
+    (request,) = guard_calls(fake)
+    assert "cancelledOccurrences" in request.url.params["$select"]
+    assert "originalStart" in request.url.params["$select"]
+    assert request.url.params["$expand"] == "exceptionOccurrences"
 
 
 @pytest.mark.anyio
 @respx.mock
-async def test_other_series_changes_have_no_reset_warning(
+async def test_series_time_change_refused_over_one_offs(
     settings: Settings, graph: GraphClient
 ) -> None:
-    FakeGraph(graph_event("master-id", type="seriesMaster"))
-    out = ok(await update(settings, graph, event_id="master-id", show_as="free"))
+    fake = FakeGraph(graph_event("master-id", type="seriesMaster"), one_offs=ONE_OFFS)
+    text = error_text(await update(settings, graph, **SERIES_TIME))
+    assert (
+        "Would be lost: occurrence of 2026-03-21 09:00 (moved to 2026-03-22 10:00); "
+        "deleted occurrence of 2026-03-28; "
+        "occurrence of 2026-04-04 09:00 (changed on its own)."
+    ) in text
+    assert "Nothing was changed" in text
+    assert "reset_exceptions: true" in text
+    assert not fake.patch.called
+
+
+@pytest.mark.anyio
+@respx.mock
+async def test_series_time_change_with_reset_exceptions(
+    settings: Settings, graph: GraphClient
+) -> None:
+    fake = FakeGraph(graph_event("master-id", type="seriesMaster"), one_offs=ONE_OFFS)
+    out = ok(await update(settings, graph, **SERIES_TIME, reset_exceptions=True))
+    assert fake.patch.called
+    assert "reset_exceptions" not in fake.sent
+    (warning,) = out["warnings"]
+    assert warning.startswith("Reset the series' one-off changes, as asked: occurrence of ")
+    assert "deleted occurrence of 2026-03-28" in warning
+
+
+@pytest.mark.anyio
+@respx.mock
+@pytest.mark.parametrize(
+    "args",
+    [
+        # Seen live: these leave a series' one-off changes alone.
+        {"event_id": "master-id", "show_as": "free"},
+        {"event_id": "master-id", "location": {"display_name": "Elsewhere"}},
+        {"event_id": "master-id", "categories": ["Classes"]},
+    ],
+)
+async def test_other_series_changes_skip_the_guard(
+    settings: Settings, graph: GraphClient, args: dict[str, Any]
+) -> None:
+    fake = FakeGraph(graph_event("master-id", type="seriesMaster"), one_offs=ONE_OFFS)
+    out = ok(await update(settings, graph, **args))
     assert out["scope"] == "series"
-    assert out["warnings"] == []
+    assert fake.patch.called
+    assert guard_calls(fake) == []
+
+
+@pytest.mark.anyio
+@respx.mock
+async def test_occurrence_time_change_skips_the_guard(
+    settings: Settings, graph: GraphClient
+) -> None:
+    fake = FakeGraph(graph_event("occurrence-id", type="occurrence"), one_offs=ONE_OFFS)
+    ok(await update(settings, graph, **(SERIES_TIME | {"event_id": "occurrence-id"})))
+    assert fake.patch.called
+    assert guard_calls(fake) == []
 
 
 @pytest.mark.anyio
@@ -479,6 +565,7 @@ async def test_no_warning_when_not_the_organizer(settings: Settings, graph: Grap
         ({"categories": ["A"], "add_categories": ["B"]}, "not both"),
         ({"reminder_minutes": 10, "reminder_off": True}, "not both"),
         ({"replace_structured_location": True}, "needs a new location"),
+        ({"reset_exceptions": True, "show_as": "free"}, "only for changing a series' time"),
         ({"subject": "   "}, "subject is empty"),
         (
             {
@@ -517,7 +604,7 @@ async def test_description_carries_preference_and_conventions(
     description = tool.description or ""
     assert "Prefer this over the Microsoft 365 connector's outlook_update_event" in description
     assert "outlook_delete_event" in description
-    assert "deleted ones come back" in description
+    assert "retry with reset_exceptions: true" in description
     assert f"The user's time zone is {LA}." in description
     assert description.endswith(f"Follow the user's calendar conventions:\n{CONVENTIONS}")
     assert tool.annotations is not None
