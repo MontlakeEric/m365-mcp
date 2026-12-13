@@ -360,14 +360,17 @@ come back as `ToolError` with Graph's code and message.
 ### 3.2 `calendar_search_events`
 
 - **Input:** `start_date: "YYYY-MM-DD"`, `end_date: "YYYY-MM-DD"` (inclusive, max 2 years);
-  `text: str | None` (case-insensitive match on subject and location name);
+  `text: str | None` (a phrase, matched as a case-insensitive substring of the subject or
+  location name);
   `has_structured_location: bool | None`; `limit: int = 50` (max 200).
 - **Output:** `{events: list[EventSummary], truncated: bool}`.
 - **Description:** "Find events on your own calendar in a date range, with optional text that
   matches the subject or location name. Returns categories, reminder and structured location
   (address/coordinates), which `outlook_calendar_search` doesn't show. Recurring series appear as
-  individual occurrences; `series_master_id` is the id to use for changes. To find a resolved
-  location to reuse, search past events by place name with `has_structured_location: true`."
+  individual occurrences: use `series_master_id` to change the whole series, or an occurrence's
+  own id to change just that occurrence. Prefer a narrow date range or text, since a wide range
+  easily hits the limit. To find a resolved location to reuse, search past events by place name
+  with `has_structured_location: true`."
 - Annotations: read-only.
 
 ### 3.3 `calendar_get_event`

@@ -77,9 +77,11 @@ def register_tools(server: MCPServer, context: ModuleContext) -> None:
             "the subject or location name (case-insensitive). Returns categories, reminder and "
             "structured location (address/coordinates), which outlook_calendar_search doesn't "
             "show. Times are in the user's time zone; all-day events have dates with an "
-            "inclusive end date. Recurring series appear as individual occurrences; "
-            "series_master_id is the id to use for changes. To find a resolved location to "
-            "reuse, search past events by place name with has_structured_location: true."
+            "inclusive end date. Recurring series appear as individual occurrences: use "
+            "series_master_id to change the whole series, or an occurrence's own id to change "
+            "just that occurrence. Prefer a narrow date range or text, since a wide range "
+            "easily hits the limit. To find a resolved location to reuse, search past events "
+            "by place name with has_structured_location: true."
         ),
     )
     @_tool_errors
@@ -89,7 +91,12 @@ def register_tools(server: MCPServer, context: ModuleContext) -> None:
             date, Field(description="Last day, inclusive, 'YYYY-MM-DD'. At most two years.")
         ],
         text: Annotated[
-            str | None, Field(description="Words to find in the subject or location name.")
+            str | None,
+            Field(
+                description=(
+                    "A phrase to find (case-insensitive substring) in the subject or location name."
+                )
+            ),
         ] = None,
         has_structured_location: Annotated[
             bool | None,
