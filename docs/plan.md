@@ -751,3 +751,25 @@ I stop after each for your review.
 - Geocoding an address into coordinates (needs an Azure Maps key).
 - WAM broker sign-in.
 - Recurrence helpers and event templates (from the brief's nice-to-haves).
+
+## 6. Phase 2 candidates
+
+Gaps found by using the server from chats (started 2026-12-14). These are reminders, not
+decisions or a build order beyond the first item. §5 stays the list of ideas set aside during
+phase 1.
+
+1. **Mark emails as read or unread** (first `mail/` module, D3). The connector can move mail to
+   Deleted Items but has no tool for read status, so mail it deletes stays unread.
+   - Likely `PATCH /me/messages/{id}` with only `isRead`.
+   - Needs `Mail.ReadWrite`, which also allows editing, moving and deleting mail, so the limit
+     has to be in the code: the tool sets `isRead` and nothing else. Adding the scope means
+     signing in again.
+   - Deleting stays with the connector. Mark as read first, then delete: the connector's message
+     id changed when it moved the mail.
+   - **UNVERIFIED:** the least-privileged permission, and whether message ids from the
+     connector's search work with this server's immutable-id header.
+2. **Change an existing series' recurrence pattern.** Already in §5; came up again in use.
+3. **Delete events.** The connector covers this and D1 decided against a tool, so only if using
+   the connector for it becomes a nuisance.
+4. **Respond to invitations** (accept, decline, tentative). The connector covers this too
+   (`outlook_respond_to_event`), so low priority.
