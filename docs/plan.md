@@ -755,7 +755,7 @@ I stop after each for your review.
 ## 6. Phase 2 candidates
 
 Gaps found by using the server from chats (started 2026-12-14). These are reminders, not
-decisions or a build order beyond the first item. §5 stays the list of ideas set aside during
+decisions or a build order beyond the first two items. §5 stays the list of ideas set aside during
 phase 1.
 
 1. **Mark emails as read or unread** (first `mail/` module, D3). The connector can move mail to
@@ -768,10 +768,21 @@ phase 1.
      id changed when it moved the mail.
    - **UNVERIFIED:** the least-privileged permission, and whether message ids from the
      connector's search work with this server's immutable-id header.
-2. **Change an existing series' recurrence pattern.** Already in §5; came up again in use.
-3. **Delete events.** The connector covers this and D1 decided against a tool, so only if using
+2. **Invitations with no response needed** (wanted). Outlook's "Request responses" option: for
+   events that only share information, such as a family member's flight, invitees shouldn't be
+   asked to respond. No tool sets it today, so invitations ask for a response by default.
+   - Event property `responseRequested` (boolean, default true). Add it to
+     `calendar_create_event` and `calendar_update_event`, and return it from
+     `calendar_get_event`.
+   - Set it before inviting anyone: the attendee PATCH must contain only `attendees` (Q2), and
+     changing it afterwards would email everyone an update.
+   - Decide whether `calendar_update_attendees` should also take it, as a separate PATCH sent
+     before the attendee one when the event has no attendees yet.
+   - **UNVERIFIED:** what invitees see when it is false, in Outlook and other mail apps.
+3. **Change an existing series' recurrence pattern.** Already in §5; came up again in use.
+4. **Delete events.** The connector covers this and D1 decided against a tool, so only if using
    the connector for it becomes a nuisance.
-4. **Handle an invitation in one step.** The connector can accept, decline or tentatively accept
+5. **Handle an invitation in one step.** The connector can accept, decline or tentatively accept
    (`outlook_respond_to_event`), but that changes only the event and emails the organizer.
    Unlike Outlook's Accept button, it leaves the invite email in the inbox, and the event's
    category, show-as and reminder need a separate update. One tool could do it all: respond,
