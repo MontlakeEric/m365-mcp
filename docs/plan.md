@@ -771,5 +771,14 @@ phase 1.
 2. **Change an existing series' recurrence pattern.** Already in §5; came up again in use.
 3. **Delete events.** The connector covers this and D1 decided against a tool, so only if using
    the connector for it becomes a nuisance.
-4. **Respond to invitations** (accept, decline, tentative). The connector covers this too
-   (`outlook_respond_to_event`), so low priority.
+4. **Handle an invitation in one step.** The connector can accept, decline or tentatively accept
+   (`outlook_respond_to_event`), but that changes only the event and emails the organizer.
+   Unlike Outlook's Accept button, it leaves the invite email in the inbox, and the event's
+   category, show-as and reminder need a separate update. One tool could do it all: respond,
+   set those fields, then mark the email read and move it to Deleted Items.
+   - Came up with invites that only share someone's plans: accept, categorize, show as free, no
+     reminder.
+   - Moving mail goes beyond the `isRead`-only limit in item 1, so decide that first. Without it,
+     the tool could still respond, set the event fields and mark the email read.
+   - Responding emails the organizer, so it stays confirm-first, with an option not to send.
+   - **UNVERIFIED:** how to find the invite email for an event.
