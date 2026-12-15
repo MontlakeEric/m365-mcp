@@ -793,3 +793,18 @@ phase 1.
      the tool could still respond, set the event fields and mark the email read.
    - Responding emails the organizer, so it stays confirm-first, with an option not to send.
    - **UNVERIFIED:** how to find the invite email for an event.
+6. **Reply to and send emails with attachments** (`mail/` module, with item 1). The connector's
+   `outlook_send_draft` refuses any draft that has attachments, and a reply to an email with
+   inline images (screenshots, a signature logo) carries them as attachments, so that reply
+   can't be sent from a chat. The workaround, a new email with the same subject, loses the
+   quoted original and may not group into the conversation.
+   - Likely `POST /me/messages/{id}/createReply` (or `createReplyAll`), a PATCH for the
+     recipients and text, then `POST /me/messages/{id}/send`.
+   - Needs `Mail.Send` as well as `Mail.ReadWrite`, so the server could send email as the user.
+     The limits have to be in the code: confirm-first, showing the exact recipients, and
+     probably an allowlist like the one for invitations.
+   - Smaller alternative: a tool that only removes attachments from a draft, so the connector
+     can send it. Needs no `Mail.Send`, but the quoted images are lost.
+   - Replying within a conversation comes first. Attaching new files is a separate decision.
+   - **UNVERIFIED:** that quoted inline images and threading survive, and whether draft ids
+     work across the connector and this server.
