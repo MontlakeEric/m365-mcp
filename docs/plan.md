@@ -755,10 +755,29 @@ I stop after each for your review.
 ## 6. Phase 2 candidates
 
 Gaps found by using the server from chats (started 2026-12-14). These are reminders, not
-decisions or a build order beyond the first two items. §5 stays the list of ideas set aside during
+decisions or a build order beyond the first three items. §5 stays the list of ideas set aside during
 phase 1.
 
-1. **Mark emails as read or unread** (first `mail/` module, D3). The connector can move mail to
+1. **Tasks** (new `tasks/` module, D3; wanted first). Reminders that aren't tied to a time are
+   kept as calendar events today. An event can't be marked done, so nothing shows what is
+   overdue. Tasks (Microsoft To Do, the same tasks Outlook shows) have a status.
+   - Start with three tools. `tasks_search`: by list, status, due date range or text, with an
+     easy way to ask for overdue. `tasks_create`: title, notes, due date, reminder, list,
+     importance, categories. `tasks_update`: change any of those, or mark complete or reopen.
+   - The tools need list names and ids (`/me/todo/lists`): accept a list by name and use the
+     default list when none is given.
+   - Due is a date, not a time. The reminder is a separate date and time, so the tools should
+     take them separately, in the user's time zone.
+   - Needs `Tasks.ReadWrite` (checked 2026-12-17: the least-privileged delegated permission for
+     updating a task), so signing in again. It doesn't reach mail or calendar.
+   - No delete tool at first: marking complete covers most of it. Recurring tasks, checklist
+     steps and task conventions or defaults in the local settings are later decisions.
+   - Then move existing task-like events over, one at a time and confirmed: create the task
+     first, then delete the event with the connector.
+   - **UNVERIFIED:** whether a task's reminder appears in Outlook's Reminders window (try one by
+     hand before building), how due dates behave across time zones, which filters the list call
+     supports, and whether calendar categories carry over to tasks.
+2. **Mark emails as read or unread** (first `mail/` module, D3). The connector can move mail to
    Deleted Items but has no tool for read status, so mail it deletes stays unread.
    - Likely `PATCH /me/messages/{id}` with only `isRead`.
    - Needs `Mail.ReadWrite`, which also allows editing, moving and deleting mail, so the limit
@@ -768,7 +787,7 @@ phase 1.
      id changed when it moved the mail.
    - **UNVERIFIED:** the least-privileged permission, and whether message ids from the
      connector's search work with this server's immutable-id header.
-2. **Invitations with no response needed** (wanted). Outlook's "Request responses" option: for
+3. **Invitations with no response needed** (wanted). Outlook's "Request responses" option: for
    events that only share information, such as a family member's flight, invitees shouldn't be
    asked to respond. No tool sets it today, so invitations ask for a response by default.
    - Event property `responseRequested` (boolean, default true). Add it to
@@ -779,21 +798,21 @@ phase 1.
    - Decide whether `calendar_update_attendees` should also take it, as a separate PATCH sent
      before the attendee one when the event has no attendees yet.
    - **UNVERIFIED:** what invitees see when it is false, in Outlook and other mail apps.
-3. **Change an existing series' recurrence pattern.** Already in §5; came up again in use.
-4. **Delete events.** The connector covers this and D1 decided against a tool, so only if using
+4. **Change an existing series' recurrence pattern.** Already in §5; came up again in use.
+5. **Delete events.** The connector covers this and D1 decided against a tool, so only if using
    the connector for it becomes a nuisance.
-5. **Handle an invitation in one step.** The connector can accept, decline or tentatively accept
+6. **Handle an invitation in one step.** The connector can accept, decline or tentatively accept
    (`outlook_respond_to_event`), but that changes only the event and emails the organizer.
    Unlike Outlook's Accept button, it leaves the invite email in the inbox, and the event's
    category, show-as and reminder need a separate update. One tool could do it all: respond,
    set those fields, then mark the email read and move it to Deleted Items.
    - Came up with invites that only share someone's plans: accept, categorize, show as free, no
      reminder.
-   - Moving mail goes beyond the `isRead`-only limit in item 1, so decide that first. Without it,
+   - Moving mail goes beyond the `isRead`-only limit in item 2, so decide that first. Without it,
      the tool could still respond, set the event fields and mark the email read.
    - Responding emails the organizer, so it stays confirm-first, with an option not to send.
    - **UNVERIFIED:** how to find the invite email for an event.
-6. **Reply to and send emails with attachments** (`mail/` module, with item 1). The connector's
+7. **Reply to and send emails with attachments** (`mail/` module, with item 2). The connector's
    `outlook_send_draft` refuses any draft that has attachments, and a reply to an email with
    inline images (screenshots, a signature logo) carries them as attachments, so that reply
    can't be sent from a chat. The workaround, a new email with the same subject, loses the
