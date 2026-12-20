@@ -827,3 +827,17 @@ phase 1.
    - Replying within a conversation comes first. Attaching new files is a separate decision.
    - **UNVERIFIED:** that quoted inline images and threading survive, and whether draft ids
      work across the connector and this server.
+8. **Stop asking for a street address on every location** (small, wording only). The schema
+   already makes `address` optional, but the tool descriptions tell Claude to give a full street
+   address. For familiar places or a sports field it adds nothing, and Claude ends up looking
+   addresses up. Whether to include one is the user's choice, so it belongs in `conventions`.
+   - Say instead: the name is enough; add an address when the user or their conventions call for
+     it, and Outlook then shows the place card with directions.
+   - Places to change: `calendar_create_event`'s description, the `location` field on
+     `calendar_update_event`, `LocationInput.address`, the end of `calendar_copy_location`'s
+     description, and the README's location notes.
+   - `settings.example.toml` has the same rule in its sample conventions. Show the address as a
+     choice there.
+   - Keep the guard that stops a name-only location from replacing one with an address, but
+     reword its error: it tells Claude to give the full street address first, when a plain name
+     may be what the user wants.
